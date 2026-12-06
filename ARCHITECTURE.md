@@ -1,0 +1,70 @@
+# Arquitectura — OmniTube 5
+
+Documento técnico vivo de la arquitectura de OmniTube 5 (Windows 11 x64, C++20, JUCE 9.0.6, CMake, MSVC).
+
+## 1. Estructura de carpetas
+
+```text
+OmniTube5/
+├── CMakeLists.txt           # Configuración raíz CMake (LANGUAGES C CXX, C++20)
+├── VERSION                  # Fuente única de verdad de la versión SemVer
+├── cmake/
+│   └── Dependencies.cmake   # Resolución fijada de JUCE 9.0.6 (FetchContent u offline)
+├── src/
+│   ├── main.cpp             # Punto de entrada JUCEApplication
+│   ├── core/                # Lógica sin UI: versión, rutas Windows, matemáticas DSP, journal §32.1
+│   ├── audio/               # Motor de audio desacoplado (WASAPI / ASIO opcional, seguridad, medidores)
+│   ├── amplitube/           # Localización solo lectura de AmpliTube 5 (exe, VST3, carpeta presets)
+│   └── ui/                  # Interfaz nativa JUCE 9 (tema oscuro grafito/ámbar/cobre)
+├── tests/                   # Pruebas automatizadas deterministas (OmniTube5Tests / CTest)
+├── scripts/                 # Scripts PowerShell reproducibles (setup, build, test, package)
+├── assets/                  # Recursos visuales propios o autorizados
+├── docs/                    # Documentación complementaria e índice del maestro
+├── third_party/             # Código de terceros autorizado con avisos (actualmente vacío)
+└── references/              # Consultas locales excluidas de Git (.gitignore)
+```
+
+Los directorios `build/` y `dist/` (`dist/development/`, `dist/stable/`) se crean únicamente al compilar o empaquetar y están excluidos de Git.
+
+## 2. Módulos y responsabilidades
+
+- **`omnitube_core` (`src/core/`, `src/audio/`, `src/amplitube/`)**: biblioteca estática desacoplada de la interfaz gráfica (`juce_gui_basics` no es necesario para las pruebas unitarias del núcleo).
+  - `OmniTubeVersion.h`: constantes de versión generadas desde `VERSION` y estado de compilación ASIO.
+  - `AudioMath.h`: utilidades puras en tiempo real (dBFS, RMS, pico, clipping, `cents = 1200 * log2(f / f0)`, validación de muestras finitas).
+  - `AppPaths`: resolución oficial mediante `SHGetKnownFolderPath` (`FOLDERID_LocalAppData` para datos propios de OmniTube y `FOLDERID_Documents` para localización solo lectura de presets de AmpliTube, contemplando OneDrive y Unicode).
+  - `RecoveryJournal`: máquina de estados persistente (§32.1) para recuperación segura ante fallos de plugins VST3 y cierres abruptos.
+  - `AmpliTubeLocator`: detección de instalación standalone, bundle VST3 y enumeración estrictamente en solo lectura de presets locales (detectando atributos cloud-only de OneDrive sin forzar descarga ni modificar archivos).
+  - `AudioEngine`: gestión de `juce::AudioDeviceManager`, selección preferente de Behringer UMC204HD, WASAPI compartido/exclusivo y ASIO opcional, arranque silenciado, rampas de ganancia sin clics, telemetría atómica lock-free y suspensión limpia para modo Standalone.
+- **`OmniTube5` (`src/ui/`, `src/main.cpp`)**: aplicación de escritorio nativa JUCE 9 que consulta telemetría real del motor mediante temporizador en el hilo de mensajes y muestra únicamente funciones operativas.
+- **`OmniTube5Tests` (`tests/`)**: ejecutable de consola registrado en CTest que ejecuta pruebas deterministas sin requerir hardware físico ni AmpliTube licenciado.
+
+## 3. Arquitectura de hilos y reglas del hilo de audio
+
+```text
+[Hilo de Audio (Real-Time)]
+  Entrada DI (mono) -> Medición DI (lock-free) -> [Futuro: RingBuffer Afinador / VST3]
+  -> Ganancia suavizada + Mute de emergencia -> Comprobación finita -> Salida estéreo
+  * PROHIBIDO: disco, red, mutex bloqueantes, asignaciones dinámicas, llamadas UI.
+
+[Hilo de Mensajes / UI]
+  - Lectura periódica de snapshots atómicos (std::atomic) desde AudioEngine.
+  - Control de dispositivos, apertura del editor VST3, persistencia y RecoveryJournal.
+
+[Subproceso auxiliar (Fase 2 — OMNI-020)]
+  - Escaneo de plugins VST3 en proceso separado para aislar caídas durante descubrimiento.
+```
+
+## 4. Alojamiento VST3 y recuperación segura (§32.1)
+
+El alojamiento de plugins VST3 dentro del proceso principal implica que un fallo nativo dentro del plugin puede cerrar la aplicación completa; ni `try/catch` ni un escaneo aislado evitan esa limitación. Para garantizar recuperación determinista sin pérdida de datos:
+
+1. **Separación de copias**: `candidate` (en evaluación), `last_known_good` (última escena validada) y `previous_validated` (copia anterior).
+2. **Escritura atómica + SHA-256**: toda persistencia escribe en archivo temporal y reemplaza atómicamente, verificando hash SHA-256 del bloque opaco VST3.
+3. **Marcador previo a la carga**: antes de instanciar o restaurar un candidato se persiste `pending_attempt.json` fuera del hilo de audio.
+4. **Puerta de validación**: un candidato solo se promueve a `last_known_good` tras `prepareToPlay`, al menos un bloque procesado con muestras finitas y confirmación de estabilidad fuera del callback.
+5. **Modo seguro al arrancar**: si al iniciar existe `pending_attempt.json`, falla la integridad SHA-256 o permanece el centinela de cierre abrupto (`session_active.lock`), la aplicación arranca en **Modo Seguro** sin cargar plugins y con salida silenciada, evitando bucles de reinicio y ofreciendo recuperar la copia validada anterior, continuar limpio o reintentar una vez.
+
+## 5. Persistencia y protección de datos personales
+
+- **Datos propios de OmniTube 5**: `%LOCALAPPDATA%\OmniTube5\` (`config/`, `scenes/`, `journal/`, `logs/`, `backups/`), estrictamente fuera del directorio de instalación y fuera del repositorio Git.
+- **Presets originales de AmpliTube 5**: tratados en modo **solo lectura** por defecto. Ningún módulo escribe, renombra, mueve ni elimina archivos en `Documents\IK Multimedia\AmpliTube 5\Presets`.

@@ -1,0 +1,31 @@
+# Licencias de terceros — OmniTube 5
+
+Inventario real de dependencias directas, componentes incluidos en ellas y repositorios de referencia auditados localmente el 2026-12-06. Las licencias declaradas se contrastaron con los archivos `LICENSE*` y `JUCE.spdx.json` de las revisiones exactas inspeccionadas.
+
+## 1. Dependencia directa fijada del producto
+
+| Componente | Repositorio / Fuente | Revisión / Versión fijada | Licencia exacta | Alcance y condiciones |
+|---|---|---|---|---|
+| **JUCE Framework** | https://github.com/juce-framework/JUCE | `9.0.6` (`654bdbc7a9db0dae90849b44abe91f339e9f0768`, 2026-11-19) | `AGPL-3.0-only OR LicenseRef-JUCE-Commercial` (JUCE 9 EULA); ejemplos `ISC`; `extras/AudioPluginHost` `AGPL-3.0-only OR LicenseRef-JUCE-Commercial` | Framework de audio, hosting VST3 y UI nativa. Uso privado local sin distribución no exige publicación; cualquier distribución externa requiere cumplir AGPLv3 o licencia comercial JUCE 9 (§31, §32.2). |
+| **Steinberg VST3 SDK** (incluido en JUCE 9.0.6) | `modules/juce_audio_processors_headless/format_types/VST3_SDK` (upstream: https://github.com/steinbergmedia/vst3sdk) | `3.8.0` (según `JUCE.spdx.json`) | `MIT` | Interfaces oficiales de alojamiento VST3. Conservar aviso MIT. |
+| **Steinberg ASIO SDK** (incluido en JUCE 9.0.6, opcional) | `modules/juce_audio_devices/native/asio` (upstream: https://www.steinberg.net/developers) | `2.3` (según `JUCE.spdx.json`) | `LicenseRef-Steinberg-ASIO OR GPL-3.0-only` | Solo se enlaza si se compila con `-DOMNITUBE_ENABLE_ASIO=ON` (`JUCE_ASIO=1`, `JUCE_ASIO_USE_EXTERNAL_SDK=0`). Por defecto deshabilitado en el primer build WASAPI. Antes de distribuir binarios con ASIO bajo licencia no GPL se requiere acuerdo firmado con Steinberg (§32.2). |
+| **zlib** (incluido en `juce_core`) | `modules/juce_core/zip/zlib` | `1.3.2` (según `JUCE.spdx.json`) | `Zlib` | Dependencia transitiva interna de JUCE. |
+
+> **Nota sobre compatibilidad de licencias (§31, §32.2):** OmniTube 5 es actualmente un proyecto privado en desarrollo local. No se adopta ninguna licencia de distribución pública sin aprobación explícita del usuario. Si en el futuro se distribuye fuera del uso personal, deberá decidirse formalmente entre cumplimiento íntegro AGPLv3/GPLv3 o licencias comerciales (JUCE 9 + Steinberg ASIO).
+
+## 2. Repositorios de referencia locales evaluados (excluidos de Git en `references/`)
+
+Estos repositorios se inspeccionaron únicamente como referencia técnica y **no** forman parte del código distribuido ni del árbol versionado:
+
+| Referencia | URL oficial | Commit auditado | Licencia verificada | Decisión |
+|---|---|---|---|---|
+| **AmpForge** | https://github.com/sakku116/ampforge | `77032009b14e7d91a95d557d59bdc5297f6a456a` | `AGPL-3.0` | Solo referencia arquitectónica (patrón `ScanWorker` y ciclo de vida VST3). No se hace fork. |
+| **Plectrify** | https://github.com/patrickiel/plectrify | `ed4baf2619002bbc9509b4ad90f62f23d8006e0e` | `AGPL-3.0` | Solo referencia funcional. Descartada su arquitectura Svelte/WebView2. |
+| **PitchDetectorTuner** | https://github.com/mainstaudiolabs/pitch-detector-tuner | `c66080af1f05b71de561f9300778e90cd569f639` | `MIT` (Copyright (c) 2026 Emiliano Tegli) | Candidato aprobado para reutilizar su núcleo DSP sin dependencias (`Source/DSP/`) en Fase 4 (`OMNI-040`), conservando íntegramente su aviso MIT. |
+| **GuitarToolkit** | https://github.com/LuTiK1984/GuitarToolkit | `e28150fb7d585c12e4d537763ef0b13d5372de68` | `MIT` (Copyright (c) 2026 LuTiK1984) | Pospuesto a Fase 8 (`OMNI-080`) solo como referencia algorítmica de teoría/práctica (no mezclar C#/WPF con C++/JUCE). |
+
+## 3. Software y marcas de terceros del usuario (nunca redistribuidos)
+
+- **IK Multimedia AmpliTube 5** (instalación local legítima v5.10.9): usado únicamente a través de interfaces oficiales (ejecutable standalone y plugin VST3). OmniTube 5 no incluye, modifica ni redistribuye binarios, presets, modelos ni logotipos de IK Multimedia.
+- **Behringer UMC ASIO Driver**: controlador de audio instalado por el usuario; nunca se redistribuye ni se modifica.
+- VST y ASIO son marcas registradas de Steinberg Media Technologies GmbH.
