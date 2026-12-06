@@ -10,6 +10,9 @@ class MainWindow final : public juce::DocumentWindow
 {
 public:
     MainWindow(const juce::String& name,
+               const AppPaths& paths,
+               AppSettings& settingsStore,
+               SceneManager& scenes,
                AudioEngine& engine,
                RecoveryJournal& journal,
                const StartupDecision& startup,

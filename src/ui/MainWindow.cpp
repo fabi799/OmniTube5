@@ -3,6 +3,9 @@
 namespace omnitube::ui
 {
 MainWindow::MainWindow(const juce::String& name,
+                       const AppPaths& paths,
+                       AppSettings& settingsStore,
+                       SceneManager& scenes,
                        AudioEngine& engine,
                        RecoveryJournal& journal,
                        const StartupDecision& startup,
@@ -12,9 +15,9 @@ MainWindow::MainWindow(const juce::String& name,
                      DocumentWindow::allButtons)
 {
     setUsingNativeTitleBar(true);
-    setContentOwned(new MainComponent(engine, journal, startup, ampliTubeInfo), true);
+    setContentOwned(new MainComponent(paths, settingsStore, scenes, engine, journal, startup, ampliTubeInfo), true);
     setResizable(true, true);
-    setResizeLimits(820, 560, 3840, 2160);
+    setResizeLimits(880, 620, 3840, 2160);
     centreWithSize(getWidth(), getHeight());
     setVisible(true);
 }

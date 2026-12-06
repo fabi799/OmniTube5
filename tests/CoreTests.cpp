@@ -1,9 +1,12 @@
 #include "amplitube/AmpliTubeLocator.h"
+#include "amplitube/PresetBackup.h"
 #include "amplitube/Vst3PluginHost.h"
 #include "audio/AudioEngine.h"
 #include "core/AppPaths.h"
+#include "core/AppSettings.h"
 #include "core/AudioMath.h"
 #include "core/RecoveryJournal.h"
+#include "scenes/SceneManager.h"
 
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_core/juce_core.h>
@@ -430,9 +433,171 @@ public:
     }
 };
 
+class SceneManagerTests final : public juce::UnitTest
+{
+public:
+    SceneManagerTests() : UnitTest("SceneManagerTests", "Scenes") {}
+
+    void runTest() override
+    {
+        beginTest("Scene save/load, filter, favorite, duplicate, bundle export/import, corruption, and version mismatch");
+        ScopedTempDir tmp;
+        AppPaths paths(tmp.get());
+        SceneManager mgr(paths);
+        juce::String err;
+
+        SceneRecord s1;
+        s1.name = "Strat Clean Reverb";
+        s1.category = "Clean";
+        s1.pluginId = "AmpliTube 5";
+        s1.pluginManufacturer = "IK Multimedia";
+        s1.pluginVersion = "5.10.9";
+        s1.originalPresetHint = "Fender Twin";
+        s1.tuning = "E Standard";
+        s1.guitarName = "Squier Affinity Stratocaster HSS";
+        s1.inputGainLinear = 1.1f;
+        s1.outputGainLinear = 0.35f;
+        s1.tags = juce::StringArray { "clean", "strat" };
+        s1.notes = "Neck single coil";
+
+        juce::MemoryBlock state1("OPAQUE_AT5_CLEAN_STATE_1234", 27);
+        expect(mgr.saveScene(s1, state1, err));
+        expect(s1.sceneId.isNotEmpty());
+        expect(s1.sha256Hex.length() == 64);
+
+        // Load roundtrip
+        SceneRecord loaded1;
+        juce::MemoryBlock loadedBytes1;
+        expect(mgr.loadScene(s1.sceneId, loaded1, loadedBytes1, err));
+        expectEquals(loaded1.name, juce::String("Strat Clean Reverb"));
+        expectEquals(loaded1.category, juce::String("Clean"));
+        expect(loadedBytes1 == state1);
+        expect(SceneManager::isPluginVersionMismatch(loaded1, "5.11.0"));
+        expect(!SceneManager::isPluginVersionMismatch(loaded1, "5.10.9"));
+
+        // Duplicate & Favorite & Filter
+        juce::String dupId;
+        expect(mgr.duplicateScene(s1.sceneId, "Strat Crunch Copy", dupId, err));
+        expect(dupId != s1.sceneId);
+        expect(mgr.toggleFavorite(s1.sceneId, err));
+
+        const auto all = mgr.listScenes();
+        expectEquals(static_cast<int>(all.size()), 2);
+        const auto favOnly = mgr.filterScenes(all, "", "Todas", true);
+        expectEquals(static_cast<int>(favOnly.size()), 1);
+        expectEquals(favOnly[0].sceneId, s1.sceneId);
+
+        const auto byTag = mgr.filterScenes(all, "strat", "Clean", false);
+        expectEquals(static_cast<int>(byTag.size()), 2);
+
+        // Export & import bundle roundtrip
+        const auto bundleFile = tmp.get().getChildFile("exported.omniscene.json");
+        expect(mgr.exportSceneBundle(s1.sceneId, bundleFile, err));
+        expect(bundleFile.existsAsFile());
+
+        juce::String importedId;
+        expect(mgr.importSceneBundle(bundleFile, importedId, err));
+        expect(importedId.isNotEmpty() && importedId != s1.sceneId);
+        SceneRecord impRec;
+        juce::MemoryBlock impBytes;
+        expect(mgr.loadScene(importedId, impRec, impBytes, err));
+        expect(impBytes == state1);
+
+        // Corrupt state file of dupId -> must fail SHA-256 without affecting s1
+        const auto dupStateFile = paths.getScenesDir().getChildFile(dupId + ".vst3state.bin");
+        expect(dupStateFile.replaceWithData("CORRUPT", 7));
+        SceneRecord badRec;
+        juce::MemoryBlock badBytes;
+        expect(!mgr.loadScene(dupId, badRec, badBytes, err));
+        expect(mgr.loadScene(s1.sceneId, loaded1, loadedBytes1, err));
+
+        // Delete scene
+        expect(mgr.deleteScene(dupId, err));
+        expectEquals(static_cast<int>(mgr.listScenes().size()), 2);
+    }
+};
+
+class PresetBackupTests final : public juce::UnitTest
+{
+public:
+    PresetBackupTests() : UnitTest("PresetBackupTests", "AmpliTube") {}
+
+    void runTest() override
+    {
+        beginTest("Read-only preset backup preserves Unicode hierarchy, hashes, and leaves originals intact");
+        ScopedTempDir tmp;
+        const auto srcRoot = tmp.get().getChildFile("OriginalPresets");
+        const auto sub = srcRoot.getChildFile(juce::String::fromUTF8("Blues Español"));
+        expect(sub.createDirectory());
+
+        const auto origFile = sub.getChildFile(juce::String::fromUTF8("Tono Ñ.at5p"));
+        const juce::String origContent("SYNTHETIC_AMPLITUBE_PRESET_BYTES_V1");
+        expect(origFile.replaceWithText(origContent));
+        const auto origTime = origFile.getLastModificationTime();
+
+        const auto backupsDir = tmp.get().getChildFile("Backups");
+        PresetBackupReport report;
+        juce::String err;
+        expect(PresetBackup::createBackup(srcRoot, backupsDir, report, err));
+        expectEquals(report.copiedFileCount, 1);
+        expectEquals(report.failedFileCount, 0);
+        expect(report.manifestFile.existsAsFile());
+
+        const auto backedUp = report.backupDirectory
+                                  .getChildFile("files")
+                                  .getChildFile(juce::String::fromUTF8("Blues Español"))
+                                  .getChildFile(juce::String::fromUTF8("Tono Ñ.at5p"));
+        expect(backedUp.existsAsFile());
+        expectEquals(backedUp.loadFileAsString(), origContent);
+
+        // Confirm source original untouched
+        expectEquals(origFile.loadFileAsString(), origContent);
+        expect(origFile.getLastModificationTime() == origTime);
+    }
+};
+
+class AppSettingsTests final : public juce::UnitTest
+{
+public:
+    AppSettingsTests() : UnitTest("AppSettingsTests", "Core") {}
+
+    void runTest() override
+    {
+        beginTest("Atomic AppSettings save/load roundtrip and corrupt JSON fallback");
+        ScopedTempDir tmp;
+        AppPaths paths(tmp.get());
+        AppSettings settings(paths);
+
+        // Missing file -> safe defaults
+        const auto def = settings.load();
+        expect(!def.autoLoadLastSceneOnStartup);
+        expectEquals(def.defaultGuitarName, juce::String("Squier Affinity Stratocaster HSS"));
+
+        AppSettingsData updated = def;
+        updated.autoLoadLastSceneOnStartup = true;
+        updated.lastUsedSceneId = "scene_test_123";
+        updated.customPresetsDir = "C:\\Custom\\Presets";
+        expect(settings.save(updated));
+
+        const auto loaded = settings.load();
+        expect(loaded.autoLoadLastSceneOnStartup);
+        expectEquals(loaded.lastUsedSceneId, juce::String("scene_test_123"));
+        expectEquals(loaded.customPresetsDir, juce::String("C:\\Custom\\Presets"));
+
+        // Corrupt JSON -> safe defaults without throwing
+        expect(settings.getSettingsFile().replaceWithText("{INVALID_JSON"));
+        const auto fallback = settings.load();
+        expect(!fallback.autoLoadLastSceneOnStartup);
+        expect(fallback.lastUsedSceneId.isEmpty());
+    }
+};
+
 static AudioMathTests gAudioMathTests;
 static RecoveryJournalTests gRecoveryJournalTests;
 static AmpliTubeLocatorTests gAmpliTubeLocatorTests;
 static PluginHostAudioRoutingTests gPluginHostAudioRoutingTests;
 static ScanWorkerSubprocessTests gScanWorkerSubprocessTests;
+static SceneManagerTests gSceneManagerTests;
+static PresetBackupTests gPresetBackupTests;
+static AppSettingsTests gAppSettingsTests;
 } // namespace omnitube::tests

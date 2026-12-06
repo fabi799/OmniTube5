@@ -59,14 +59,20 @@ add_library(omnitube_core STATIC
     src/core/AudioMath.h
     src/core/AppPaths.h
     src/core/AppPaths.cpp
+    src/core/AppSettings.h
+    src/core/AppSettings.cpp
     src/core/RecoveryJournal.h
     src/core/RecoveryJournal.cpp
     src/amplitube/AmpliTubeLocator.h
     src/amplitube/AmpliTubeLocator.cpp
+    src/amplitube/PresetBackup.h
+    src/amplitube/PresetBackup.cpp
     src/amplitube/StandaloneLauncher.h
     src/amplitube/StandaloneLauncher.cpp
     src/amplitube/Vst3PluginHost.h
     src/amplitube/Vst3PluginHost.cpp
+    src/scenes/SceneManager.h
+    src/scenes/SceneManager.cpp
     src/audio/AudioEngine.h
     src/audio/AudioEngine.cpp
 )
@@ -127,6 +133,8 @@ add_executable(OmniTube5 WIN32
     src/ui/MainComponent.cpp
     src/ui/MainWindow.h
     src/ui/MainWindow.cpp
+    src/ui/MySoundsComponent.h
+    src/ui/MySoundsComponent.cpp
     src/ui/PluginEditorWindow.h
     src/ui/PluginEditorWindow.cpp
     "${CMAKE_CURRENT_BINARY_DIR}/generated/OmniTube5.rc"

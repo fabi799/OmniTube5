@@ -23,29 +23,37 @@ juce::String formatDb(float linear)
 }
 } // namespace
 
-MainComponent::MainComponent(AudioEngine& engine,
+MainComponent::MainComponent(const AppPaths& paths,
+                             AppSettings& settingsStore,
+                             SceneManager& scenes,
+                             AudioEngine& engine,
                              RecoveryJournal& journal,
                              const StartupDecision& startup,
                              const AmpliTubeInstallationInfo& ampliTubeInfo)
-    : audioEngine(engine),
+    : appPaths(paths),
+      appSettings(settingsStore),
+      settingsData(settingsStore.load()),
+      sceneManager(scenes),
+      audioEngine(engine),
       recoveryJournal(journal),
       startupDecision(startup),
       ampliTubeStatus(ampliTubeInfo),
-      safeModeBannerVisible(startup.blockPluginAutoLoad)
+      safeModeBannerVisible(startup.blockPluginAutoLoad),
+      mySoundsComponent(paths, scenes, ampliTubeInfo.presetsDirectory)
 {
     setLookAndFeel(&lookAndFeel);
 
     titleLabel.setText(juce::String(kAppName) + juce::String::fromUTF8(" — ") + kAppSubtitle,
                        juce::dontSendNotification);
-    titleLabel.setFont(juce::FontOptions(22.0f, juce::Font::bold));
+    titleLabel.setFont(juce::FontOptions(20.0f, juce::Font::bold));
     titleLabel.setColour(juce::Label::textColourId, colors::kAmber);
     addAndMakeVisible(titleLabel);
 
     versionLabel.setText(
         "v" + juce::String(kVersionString)
-            + (kAsioCompiledIn ? " | WASAPI + ASIO" : " | WASAPI (ASIO deshabilitado)"),
+            + (kAsioCompiledIn ? " | WASAPI + ASIO" : " | WASAPI"),
         juce::dontSendNotification);
-    versionLabel.setFont(juce::FontOptions(13.0f));
+    versionLabel.setFont(juce::FontOptions(12.5f));
     versionLabel.setColour(juce::Label::textColourId, colors::kTextSecondary);
     versionLabel.setJustificationType(juce::Justification::centredRight);
     addAndMakeVisible(versionLabel);
@@ -60,7 +68,7 @@ MainComponent::MainComponent(AudioEngine& engine,
     safeModeRestoreButton.setButtonText(juce::String::fromUTF8("Recuperar último validado"));
     safeModeRestoreButton.onClick = [this]
     {
-        recoveryJournal.clearPendingAttemptMarker();
+        (void) recoveryJournal.clearPendingAttemptMarker();
         safeModeBannerVisible = false;
         handleRestoreLastValidated();
         resized();
@@ -70,14 +78,14 @@ MainComponent::MainComponent(AudioEngine& engine,
     safeModeContinueButton.setButtonText("Continuar sin plugin");
     safeModeContinueButton.onClick = [this]
     {
-        recoveryJournal.clearPendingAttemptMarker();
+        (void) recoveryJournal.clearPendingAttemptMarker();
         safeModeBannerVisible = false;
         rigStatusMessage = juce::String::fromUTF8("Modo seguro reconocido: sesión limpia sin plugin.");
         resized();
     };
     addChildComponent(safeModeContinueButton);
 
-    // Master & safety bar
+    // Persistent Master Safety Bar
     emergencyMuteButton.setButtonText("MUTE DE EMERGENCIA (ACTIVO)");
     emergencyMuteButton.onClick = [this]
     {
@@ -94,8 +102,14 @@ MainComponent::MainComponent(AudioEngine& engine,
     resetClipButton.onClick = [this] { audioEngine.resetClipIndicators(); };
     addAndMakeVisible(resetClipButton);
 
+    diMeterLabel.setFont(juce::FontOptions(13.0f));
+    addAndMakeVisible(diMeterLabel);
+
+    outMeterLabel.setFont(juce::FontOptions(13.0f));
+    addAndMakeVisible(outMeterLabel);
+
     monitorToggle.setButtonText(
-        juce::String::fromUTF8("Monitorización software (en UMC204HD pon MIX en PB para evitar doble señal)"));
+        juce::String::fromUTF8("Monitorización software (UMC204HD: pon MIX en PB)"));
     monitorToggle.setToggleState(audioEngine.isSoftwareMonitoringEnabled(), juce::dontSendNotification);
     monitorToggle.onClick = [this]
     {
@@ -103,51 +117,53 @@ MainComponent::MainComponent(AudioEngine& engine,
     };
     addAndMakeVisible(monitorToggle);
 
-    inputGainLabel.setText("Ganancia entrada DI", juce::dontSendNotification);
+    // -----------------------------------------------------------------------
+    // Tab 1: Rig / AmpliTube controls
+    // -----------------------------------------------------------------------
+    inputGainLabel.setText("Entrada DI", juce::dontSendNotification);
     inputGainLabel.setColour(juce::Label::textColourId, colors::kTextSecondary);
-    addAndMakeVisible(inputGainLabel);
+    rigTabContent.addAndMakeVisible(inputGainLabel);
 
     inputGainSlider.setSliderStyle(juce::Slider::LinearHorizontal);
     inputGainSlider.setRange(0.0, 2.0, 0.01);
     inputGainSlider.setValue(audioEngine.getInputGainLinear(), juce::dontSendNotification);
-    inputGainSlider.setTextBoxStyle(juce::Slider::TextBoxRight, false, 58, 24);
+    inputGainSlider.setTextBoxStyle(juce::Slider::TextBoxRight, false, 52, 22);
     inputGainSlider.onValueChange = [this]
     {
         audioEngine.setInputGainLinear(static_cast<float>(inputGainSlider.getValue()));
     };
-    addAndMakeVisible(inputGainSlider);
+    rigTabContent.addAndMakeVisible(inputGainSlider);
 
-    outputGainLabel.setText("Ganancia salida", juce::dontSendNotification);
+    outputGainLabel.setText("Salida", juce::dontSendNotification);
     outputGainLabel.setColour(juce::Label::textColourId, colors::kTextSecondary);
-    addAndMakeVisible(outputGainLabel);
+    rigTabContent.addAndMakeVisible(outputGainLabel);
 
     outputGainSlider.setSliderStyle(juce::Slider::LinearHorizontal);
     outputGainSlider.setRange(0.0, 1.0, 0.01);
     outputGainSlider.setValue(audioEngine.getOutputGainLinear(), juce::dontSendNotification);
-    outputGainSlider.setTextBoxStyle(juce::Slider::TextBoxRight, false, 58, 24);
+    outputGainSlider.setTextBoxStyle(juce::Slider::TextBoxRight, false, 52, 22);
     outputGainSlider.onValueChange = [this]
     {
         audioEngine.setOutputGainLinear(static_cast<float>(outputGainSlider.getValue()));
     };
-    addAndMakeVisible(outputGainSlider);
+    rigTabContent.addAndMakeVisible(outputGainSlider);
 
-    // Rig / AmpliTube 5 VST3 controls
-    rigHeaderLabel.setText("Rig / AmpliTube 5 (VST3 & Standalone)", juce::dontSendNotification);
-    rigHeaderLabel.setFont(juce::FontOptions(16.0f, juce::Font::bold));
+    rigHeaderLabel.setText("Motor AmpliTube 5 (VST3 & Standalone)", juce::dontSendNotification);
+    rigHeaderLabel.setFont(juce::FontOptions(15.5f, juce::Font::bold));
     rigHeaderLabel.setColour(juce::Label::textColourId, colors::kCopper);
-    addAndMakeVisible(rigHeaderLabel);
+    rigTabContent.addAndMakeVisible(rigHeaderLabel);
 
     loadVst3Button.setButtonText("Cargar AmpliTube 5 (VST3)");
     loadVst3Button.onClick = [this] { handleLoadAmpliTubeVst3(); };
-    addAndMakeVisible(loadVst3Button);
+    rigTabContent.addAndMakeVisible(loadVst3Button);
 
     unloadVst3Button.setButtonText("Descargar VST3");
     unloadVst3Button.onClick = [this] { handleUnloadAmpliTubeVst3(); };
-    addAndMakeVisible(unloadVst3Button);
+    rigTabContent.addAndMakeVisible(unloadVst3Button);
 
     openEditorButton.setButtonText("Abrir editor AmpliTube 5");
     openEditorButton.onClick = [this] { handleOpenPluginEditor(); };
-    addAndMakeVisible(openEditorButton);
+    rigTabContent.addAndMakeVisible(openEditorButton);
 
     bypassVst3Toggle.setButtonText("Bypass VST3");
     bypassVst3Toggle.setToggleState(audioEngine.isPluginBypassed(), juce::dontSendNotification);
@@ -155,30 +171,72 @@ MainComponent::MainComponent(AudioEngine& engine,
     {
         audioEngine.setPluginBypassed(bypassVst3Toggle.getToggleState());
     };
-    addAndMakeVisible(bypassVst3Toggle);
-
-    captureSnapshotButton.setButtonText("Guardar snapshot VST3");
-    captureSnapshotButton.onClick = [this] { handleCaptureSnapshot(); };
-    addAndMakeVisible(captureSnapshotButton);
+    rigTabContent.addAndMakeVisible(bypassVst3Toggle);
 
     restoreSnapshotButton.setButtonText(juce::String::fromUTF8("Restaurar último validado"));
     restoreSnapshotButton.onClick = [this] { handleRestoreLastValidated(); };
-    addAndMakeVisible(restoreSnapshotButton);
+    rigTabContent.addAndMakeVisible(restoreSnapshotButton);
+
+    autoRestoreLastSceneToggle.setButtonText(
+        juce::String::fromUTF8("Recuperar última escena al iniciar (silenciado)"));
+    autoRestoreLastSceneToggle.setToggleState(settingsData.autoLoadLastSceneOnStartup, juce::dontSendNotification);
+    autoRestoreLastSceneToggle.onClick = [this]
+    {
+        settingsData.autoLoadLastSceneOnStartup = autoRestoreLastSceneToggle.getToggleState();
+        (void) appSettings.save(settingsData);
+    };
+    rigTabContent.addAndMakeVisible(autoRestoreLastSceneToggle);
 
     rigStatusMessage = "Sin plugin VST3 cargado. Pulsa 'Cargar AmpliTube 5 (VST3)' para iniciar.";
     rigStatusLabel.setText(rigStatusMessage, juce::dontSendNotification);
-    rigStatusLabel.setFont(juce::FontOptions(13.5f));
+    rigStatusLabel.setFont(juce::FontOptions(13.0f));
     rigStatusLabel.setColour(juce::Label::textColourId, colors::kTextPrimary);
-    addAndMakeVisible(rigStatusLabel);
+    rigTabContent.addAndMakeVisible(rigStatusLabel);
 
-    // Standalone handoff & read-only folders
+    // §9.4 / §9.6 "Guardar sonido en OmniTube"
+    saveSectionLabel.setText(juce::String::fromUTF8("Guardar sonido actual en OmniTube (§9.4)"),
+                             juce::dontSendNotification);
+    saveSectionLabel.setFont(juce::FontOptions(14.5f, juce::Font::bold));
+    saveSectionLabel.setColour(juce::Label::textColourId, colors::kAmber);
+    rigTabContent.addAndMakeVisible(saveSectionLabel);
+
+    sceneNameInput.setTextToShowWhenEmpty("Nombre de la escena (ej. Strat Clean Blues)...", colors::kTextSecondary);
+    rigTabContent.addAndMakeVisible(sceneNameInput);
+
+    const auto cats = SceneManager::getStandardCategories();
+    for (int i = 0; i < cats.size(); ++i)
+        sceneCategoryBox.addItem(cats[i], i + 1);
+    sceneCategoryBox.setSelectedId(1, juce::dontSendNotification);
+    rigTabContent.addAndMakeVisible(sceneCategoryBox);
+
+    const juce::StringArray tunings {
+        "E Standard", "Eb Standard", "D Standard", "C Standard",
+        "Drop D", "Drop C#", "Drop C", "Drop B", "Drop A",
+        "Open D", "Open G", "Open E", "Open A", "DADGAD"
+    };
+    for (int i = 0; i < tunings.size(); ++i)
+        sceneTuningBox.addItem(tunings[i], i + 1);
+    sceneTuningBox.setSelectedId(1, juce::dontSendNotification);
+    rigTabContent.addAndMakeVisible(sceneTuningBox);
+
+    presetHintInput.setTextToShowWhenEmpty("Preset original de AmpliTube (opcional)...", colors::kTextSecondary);
+    rigTabContent.addAndMakeVisible(presetHintInput);
+
+    sceneNotesInput.setTextToShowWhenEmpty("Notas o etiquetas separadas por coma...", colors::kTextSecondary);
+    rigTabContent.addAndMakeVisible(sceneNotesInput);
+
+    saveSoundButton.setButtonText("Guardar sonido en OmniTube");
+    saveSoundButton.onClick = [this] { handleSaveSoundAsScene(); };
+    rigTabContent.addAndMakeVisible(saveSoundButton);
+
+    // Standalone handoff & folders
     launchStandaloneButton.setButtonText("Abrir AmpliTube 5 Standalone");
     launchStandaloneButton.onClick = [this] { handleLaunchStandalone(); };
-    addAndMakeVisible(launchStandaloneButton);
+    rigTabContent.addAndMakeVisible(launchStandaloneButton);
 
     reclaimAudioButton.setButtonText("Recuperar audio");
     reclaimAudioButton.onClick = [this] { handleReclaimAudio(); };
-    addAndMakeVisible(reclaimAudioButton);
+    rigTabContent.addAndMakeVisible(reclaimAudioButton);
 
     openInstallFolderButton.setButtonText(juce::String::fromUTF8("Carpeta instalación"));
     openInstallFolderButton.onClick = [this]
@@ -186,7 +244,7 @@ MainComponent::MainComponent(AudioEngine& engine,
         if (ampliTubeStatus.standaloneFound)
             StandaloneLauncher::revealDirectoryInExplorer(ampliTubeStatus.standaloneExecutable.getParentDirectory());
     };
-    addAndMakeVisible(openInstallFolderButton);
+    rigTabContent.addAndMakeVisible(openInstallFolderButton);
 
     openPresetsFolderButton.setButtonText("Carpeta presets (solo lectura)");
     openPresetsFolderButton.onClick = [this]
@@ -194,37 +252,66 @@ MainComponent::MainComponent(AudioEngine& engine,
         if (ampliTubeStatus.presetsDirectoryFound)
             StandaloneLauncher::revealDirectoryInExplorer(ampliTubeStatus.presetsDirectory);
     };
-    addAndMakeVisible(openPresetsFolderButton);
+    rigTabContent.addAndMakeVisible(openPresetsFolderButton);
 
-    // Live telemetry labels
-    audioDeviceInfoLabel.setFont(juce::FontOptions(14.0f));
+    audioDeviceInfoLabel.setFont(juce::FontOptions(13.0f));
     audioDeviceInfoLabel.setJustificationType(juce::Justification::topLeft);
-    addAndMakeVisible(audioDeviceInfoLabel);
-
-    diMeterLabel.setFont(juce::FontOptions(14.0f));
-    addAndMakeVisible(diMeterLabel);
-
-    outMeterLabel.setFont(juce::FontOptions(14.0f));
-    addAndMakeVisible(outMeterLabel);
+    rigTabContent.addAndMakeVisible(audioDeviceInfoLabel);
 
     juce::String atSummary;
-    atSummary << juce::String::fromUTF8("Detección local de AmpliTube 5 (solo lectura):\n")
-              << "  - Standalone: "
-              << (ampliTubeStatus.standaloneFound ? ampliTubeStatus.standaloneExecutable.getFullPathName() : "No detectado")
-              << "\n  - Plugin VST3: "
-              << (ampliTubeStatus.vst3Found ? ampliTubeStatus.vst3BundlePath.getFullPathName() : "No detectado")
-              << "\n  - Carpeta de presets: "
-              << (ampliTubeStatus.presetsDirectoryFound ? ampliTubeStatus.presetsDirectory.getFullPathName() : "No detectada");
+    atSummary << juce::String::fromUTF8("Detección local (solo lectura): ")
+              << "Standalone=" << (ampliTubeStatus.standaloneFound ? "OK" : "No")
+              << " | VST3=" << (ampliTubeStatus.vst3Found ? "OK" : "No")
+              << " | Presets=" << (ampliTubeStatus.presetsDirectoryFound
+                                       ? ampliTubeStatus.presetsDirectory.getFullPathName()
+                                       : juce::String("No detectada"));
     ampliTubeStatusLabel.setText(atSummary, juce::dontSendNotification);
-    ampliTubeStatusLabel.setFont(juce::FontOptions(13.0f));
+    ampliTubeStatusLabel.setFont(juce::FontOptions(12.5f));
     ampliTubeStatusLabel.setColour(juce::Label::textColourId, colors::kTextSecondary);
-    ampliTubeStatusLabel.setJustificationType(juce::Justification::topLeft);
-    addAndMakeVisible(ampliTubeStatusLabel);
+    rigTabContent.addAndMakeVisible(ampliTubeStatusLabel);
+
+    // Wire MySoundsComponent callbacks
+    mySoundsComponent.onLoadSceneRequested = [this](const juce::String& sceneId)
+    {
+        tabs.setCurrentTabIndex(0);
+        handleLoadSceneById(sceneId);
+    };
+    mySoundsComponent.onPresetsFolderChanged = [this](const juce::File& newDir)
+    {
+        ampliTubeStatus.presetsDirectory = newDir;
+        ampliTubeStatus.presetsDirectoryFound = newDir.isDirectory();
+        settingsData.customPresetsDir = newDir.getFullPathName();
+        (void) appSettings.save(settingsData);
+    };
+    mySoundsComponent.onSelectPresetHint = [this](const juce::String& presetName)
+    {
+        if (presetHintInput.getText().trim().isEmpty())
+            presetHintInput.setText(presetName, juce::dontSendNotification);
+    };
+
+    // Add real operational tabs only (§19)
+    tabs.setTabBarDepth(30);
+    tabs.addTab("Rig / AmpliTube", colors::kBackground, &rigTabContent, false);
+    tabs.addTab("Mis sonidos", colors::kBackground, &mySoundsComponent, false);
+    addAndMakeVisible(tabs);
 
     updateMuteVisualState();
     updateControlStates();
-    setSize(980, 680);
+    setSize(1020, 740);
     startTimerHz(20);
+
+    // Optional clean-boot last scene restore (blocked automatically in Safe Mode — §9.6, §32.1)
+    if (startupDecision.mode == StartupMode::normal
+        && settingsData.autoLoadLastSceneOnStartup
+        && settingsData.lastUsedSceneId.isNotEmpty()
+        && ampliTubeStatus.vst3Found)
+    {
+        const auto sceneToRestore = settingsData.lastUsedSceneId;
+        juce::MessageManager::callAsync([this, sceneToRestore]
+        {
+            handleLoadSceneById(sceneToRestore);
+        });
+    }
 }
 
 MainComponent::~MainComponent()
@@ -290,20 +377,21 @@ void MainComponent::handleLoadAmpliTubeVst3()
     const juce::String sceneId = "amplitube-active-session";
 
     // Write pending-attempt marker BEFORE instantiating in-process VST3 (§32.1)
-    recoveryJournal.beginCandidateAttempt(sceneId, desc.name, desc.version, "loadPlugin");
+    (void) recoveryJournal.beginCandidateAttempt(sceneId, desc.name, desc.version, "loadPlugin");
 
     if (!audioEngine.loadVst3Plugin(desc, err))
     {
-        recoveryJournal.recordAttemptFailure(err);
+        (void) recoveryJournal.recordAttemptFailure(err);
         rigStatusMessage = "Error al cargar AmpliTube 5 VST3: " + err;
         updateControlStates();
         return;
     }
 
-    recoveryJournal.updateAttemptStage("stabilizing");
+    (void) recoveryJournal.updateAttemptStage("stabilizing");
     awaitingPluginValidation = true;
     pendingValidationSceneId = sceneId;
-    rigStatusMessage = "AmpliTube 5 cargado (" + desc.version + ") — esperando estabilización de audio...";
+    rigStatusMessage = juce::String::fromUTF8("AmpliTube 5 cargado (") + desc.version
+                     + juce::String::fromUTF8(") — esperando estabilización de audio...");
     updateControlStates();
 }
 
@@ -313,6 +401,7 @@ void MainComponent::handleUnloadAmpliTubeVst3()
     audioEngine.unloadVst3Plugin();
     awaitingPluginValidation = false;
     pendingValidationSceneId.clear();
+    activeSceneName = "Ninguna";
     rigStatusMessage = "Plugin VST3 descargado de forma segura.";
     updateControlStates();
 }
@@ -333,21 +422,29 @@ void MainComponent::handleOpenPluginEditor()
     auto* editor = plugin->createEditorIfNeeded();
     if (editor == nullptr)
     {
-        rigStatusMessage = "El plugin cargado no expone un editor gráfico nativo.";
+        rigStatusMessage = juce::String::fromUTF8("El plugin cargado no expone un editor gráfico nativo.");
         updateControlStates();
         return;
     }
 
     editorWindow = std::make_unique<PluginEditorWindow>(
-        "AmpliTube 5 — Editor nativo (OmniTube 5)",
+        juce::String::fromUTF8("AmpliTube 5 — Editor nativo (OmniTube 5)"),
         editor,
         [this] { closePluginEditorWindow(); });
 }
 
-void MainComponent::handleCaptureSnapshot()
+void MainComponent::handleSaveSoundAsScene()
 {
     if (!audioEngine.isPluginLoaded())
         return;
+
+    const auto sceneName = sceneNameInput.getText().trim();
+    if (sceneName.isEmpty())
+    {
+        rigStatusMessage = "Introduce un nombre para la escena antes de guardar.";
+        updateControlStates();
+        return;
+    }
 
     juce::MemoryBlock stateBytes;
     if (!audioEngine.capturePluginState(stateBytes))
@@ -358,35 +455,106 @@ void MainComponent::handleCaptureSnapshot()
     }
 
     const auto snap = audioEngine.getTelemetrySnapshot();
-    SceneSnapshotMetadata meta;
-    meta.sceneId = "user-snapshot";
-    meta.sceneName = "Snapshot AmpliTube 5";
-    meta.pluginId = snap.pluginName;
-    meta.pluginManufacturer = "IK Multimedia";
-    meta.pluginVersion = snap.pluginVersion;
+    SceneRecord rec;
+    rec.name = sceneName;
+    rec.category = sceneCategoryBox.getText();
+    rec.tuning = sceneTuningBox.getText();
+    rec.guitarName = settingsData.defaultGuitarName;
+    rec.pluginId = snap.pluginName;
+    rec.pluginManufacturer = "IK Multimedia";
+    rec.pluginVersion = snap.pluginVersion;
+    rec.originalPresetHint = presetHintInput.getText().trim();
+    rec.inputGainLinear = snap.inputGainLinear;
+    rec.outputGainLinear = snap.outputGainLinear;
+    rec.notes = sceneNotesInput.getText().trim();
+    rec.tags = juce::StringArray::fromTokens(rec.notes, ",", "");
 
     juce::String err;
-    recoveryJournal.beginCandidateAttempt(meta.sceneId, snap.pluginName, snap.pluginVersion, "captureSnapshot");
-    if (!recoveryJournal.saveCandidatePayload(meta, stateBytes, err))
+    if (!sceneManager.saveScene(rec, stateBytes, err))
     {
-        recoveryJournal.recordAttemptFailure(err);
-        rigStatusMessage = "Error guardando snapshot: " + err;
+        rigStatusMessage = "Error guardando escena: " + err;
         updateControlStates();
         return;
     }
 
-    const int blocks = std::max(1, static_cast<int>(snap.pluginBlocksProcessed));
-    const bool finiteOk = (snap.nonFiniteBlocks == 0);
-    if (!recoveryJournal.markCandidateValidated(meta.sceneId, blocks, finiteOk, err))
+    // Also update RecoveryJournal validated copy & lastUsedSceneId
+    SceneSnapshotMetadata meta;
+    meta.sceneId = rec.sceneId;
+    meta.sceneName = rec.name;
+    meta.pluginId = rec.pluginId;
+    meta.pluginManufacturer = rec.pluginManufacturer;
+    meta.pluginVersion = rec.pluginVersion;
+    meta.originalPresetHint = rec.originalPresetHint;
+
+    (void) recoveryJournal.beginCandidateAttempt(meta.sceneId, rec.pluginId, rec.pluginVersion, "saveScene");
+    if (recoveryJournal.saveCandidatePayload(meta, stateBytes, err))
     {
-        recoveryJournal.recordAttemptFailure(err);
-        rigStatusMessage = "Error validando snapshot: " + err;
+        const int blocks = std::max(1, static_cast<int>(snap.pluginBlocksProcessed));
+        (void) recoveryJournal.markCandidateValidated(meta.sceneId, blocks, snap.nonFiniteBlocks == 0, err);
+    }
+
+    activeSceneName = rec.name;
+    settingsData.lastUsedSceneId = rec.sceneId;
+    (void) appSettings.save(settingsData);
+    mySoundsComponent.refreshScenes();
+
+    rigStatusMessage = "Escena '" + rec.name + "' guardada en Mis sonidos ("
+                     + juce::String(static_cast<int>(stateBytes.getSize())) + " bytes, SHA-256 verificado).";
+    updateControlStates();
+}
+
+void MainComponent::handleLoadSceneById(const juce::String& sceneId)
+{
+    SceneRecord rec;
+    juce::MemoryBlock stateBytes;
+    juce::String err;
+
+    if (!sceneManager.loadScene(sceneId, rec, stateBytes, err))
+    {
+        rigStatusMessage = "No se pudo cargar la escena: " + err;
         updateControlStates();
         return;
     }
 
-    rigStatusMessage = "Snapshot VST3 guardado y validado (" + juce::String(static_cast<int>(stateBytes.getSize()))
-                     + " bytes, SHA-256 verificado).";
+    if (!audioEngine.isPluginLoaded())
+    {
+        handleLoadAmpliTubeVst3();
+        if (!audioEngine.isPluginLoaded())
+            return;
+    }
+
+    const auto snapBefore = audioEngine.getTelemetrySnapshot();
+    const bool versionMismatch = SceneManager::isPluginVersionMismatch(rec, snapBefore.pluginVersion);
+
+    (void) recoveryJournal.beginCandidateAttempt(rec.sceneId, rec.pluginId, rec.pluginVersion, "restoreScene");
+    if (!audioEngine.restorePluginState(stateBytes, err))
+    {
+        (void) recoveryJournal.recordAttemptFailure(err);
+        rigStatusMessage = "Error restaurando escena '" + rec.name + "': " + err;
+        updateControlStates();
+        return;
+    }
+
+    audioEngine.setInputGainLinear(rec.inputGainLinear);
+    audioEngine.setOutputGainLinear(rec.outputGainLinear);
+    inputGainSlider.setValue(rec.inputGainLinear, juce::dontSendNotification);
+    outputGainSlider.setValue(rec.outputGainLinear, juce::dontSendNotification);
+
+    (void) recoveryJournal.updateAttemptStage("stabilizing");
+    awaitingPluginValidation = true;
+    pendingValidationSceneId = rec.sceneId;
+    activeSceneName = rec.name;
+
+    (void) sceneManager.touchLastUsed(rec.sceneId);
+    settingsData.lastUsedSceneId = rec.sceneId;
+    (void) appSettings.save(settingsData);
+
+    rigStatusMessage = "Escena '" + rec.name + "' restaurada"
+                     + (versionMismatch
+                            ? (" [AVISO: guardada con v" + rec.pluginVersion
+                               + ", activa v" + snapBefore.pluginVersion + "]")
+                            : juce::String(""))
+                     + juce::String::fromUTF8(" — verificando estabilidad...");
     updateControlStates();
 }
 
@@ -401,7 +569,7 @@ void MainComponent::handleRestoreLastValidated()
         if (!recoveryJournal.rollbackToPreviousValidated(err)
             || !recoveryJournal.loadLastKnownGoodPayload(stateBytes, meta, err))
         {
-            rigStatusMessage = "No hay ningún estado validado disponible: " + err;
+            rigStatusMessage = juce::String::fromUTF8("No hay ningún estado validado disponible: ") + err;
             updateControlStates();
             return;
         }
@@ -414,20 +582,21 @@ void MainComponent::handleRestoreLastValidated()
             return;
     }
 
-    recoveryJournal.beginCandidateAttempt(meta.sceneId, meta.pluginId, meta.pluginVersion, "restoreState");
+    (void) recoveryJournal.beginCandidateAttempt(meta.sceneId, meta.pluginId, meta.pluginVersion, "restoreState");
     if (!audioEngine.restorePluginState(stateBytes, err))
     {
-        recoveryJournal.recordAttemptFailure(err);
+        (void) recoveryJournal.recordAttemptFailure(err);
         rigStatusMessage = "Error restaurando estado VST3: " + err;
         updateControlStates();
         return;
     }
 
-    recoveryJournal.updateAttemptStage("stabilizing");
+    (void) recoveryJournal.updateAttemptStage("stabilizing");
     awaitingPluginValidation = true;
     pendingValidationSceneId = meta.sceneId;
+    activeSceneName = meta.sceneName.isNotEmpty() ? meta.sceneName : meta.sceneId;
     rigStatusMessage = "Estado validado restaurado (" + juce::String(static_cast<int>(stateBytes.getSize()))
-                     + " bytes) — verificando estabilidad...";
+                     + juce::String::fromUTF8(" bytes) — verificando estabilidad...");
     updateControlStates();
 }
 
@@ -440,7 +609,6 @@ void MainComponent::handleLaunchStandalone()
         return;
     }
 
-    // Avoid running VST3 and Standalone simultaneously by default (§8.3) and release ASIO (§8.1)
     closePluginEditorWindow();
     if (audioEngine.isPluginLoaded())
         audioEngine.unloadVst3Plugin();
@@ -490,7 +658,7 @@ void MainComponent::updateControlStates()
     unloadVst3Button.setEnabled(loaded);
     openEditorButton.setEnabled(loaded);
     bypassVst3Toggle.setEnabled(loaded);
-    captureSnapshotButton.setEnabled(loaded);
+    saveSoundButton.setEnabled(loaded);
     restoreSnapshotButton.setEnabled(!suspended && ampliTubeStatus.vst3Found);
 
     launchStandaloneButton.setEnabled(ampliTubeStatus.standaloneFound);
@@ -539,7 +707,7 @@ void MainComponent::timerCallback()
         {
             SceneSnapshotMetadata meta;
             meta.sceneId = pendingValidationSceneId;
-            meta.sceneName = "Escena activa AmpliTube 5";
+            meta.sceneName = activeSceneName;
             meta.pluginId = latestTelemetry.pluginName;
             meta.pluginManufacturer = "IK Multimedia";
             meta.pluginVersion = latestTelemetry.pluginVersion;
@@ -551,19 +719,20 @@ void MainComponent::timerCallback()
                                                           err))
             {
                 rigStatusMessage = "AmpliTube 5 (" + latestTelemetry.pluginVersion
-                                 + ") validado y estable | Latencia plugin: "
-                                 + juce::String(latestTelemetry.pluginLatencySamples) + " muestras.";
+                                 + ") validado | Escena: " + activeSceneName
+                                 + " | Latencia plugin: " + juce::String(latestTelemetry.pluginLatencySamples)
+                                 + " muestras.";
             }
             else
             {
-                recoveryJournal.recordAttemptFailure(err);
+                (void) recoveryJournal.recordAttemptFailure(err);
                 rigStatusMessage = "Aviso al validar estado en journal: " + err;
             }
         }
         else
         {
-            recoveryJournal.recordAttemptFailure("Bloques no finitos o estado vacío durante estabilización");
-            rigStatusMessage = "Alerta: salida no finita detectada durante estabilización (Mute mantenido).";
+            (void) recoveryJournal.recordAttemptFailure("Bloques no finitos durante estabilizacion");
+            rigStatusMessage = juce::String::fromUTF8("Alerta: salida no finita detectada durante estabilización (Mute activo).");
             audioEngine.setEmergencyMute(true);
         }
     }
@@ -575,7 +744,7 @@ void MainComponent::timerCallback()
                           && StandaloneLauncher::isProcessRunningByExeName(ampliTubeStatus.standaloneExecutable.getFileName());
         devText = running
             ? "Audio liberado para AmpliTube 5 Standalone (proceso activo detectado)."
-            : "Audio liberado para Standalone (AmpliTube 5 no está en ejecución; puedes pulsar 'Recuperar audio').";
+            : juce::String::fromUTF8("Audio liberado para Standalone (AmpliTube 5 no está en ejecución; pulsa 'Recuperar audio').");
     }
     else if (latestTelemetry.deviceOpen)
     {
@@ -589,16 +758,14 @@ void MainComponent::timerCallback()
             ? (1000.0 * latestTelemetry.pluginLatencySamples / latestTelemetry.sampleRate)
             : 0.0;
 
-        devText << "Dispositivo activo: " << latestTelemetry.deviceName
-                << " (" << latestTelemetry.audioApiName << ")\n"
-                << "Frecuencia: " << juce::String(latestTelemetry.sampleRate, 0) << " Hz"
-                << " | Buffer: " << latestTelemetry.bufferSize << " muestras"
-                << " | Latencia driver (E/S): "
-                << juce::String(latencyInMs, 1) << " / " << juce::String(latencyOutMs, 1) << " ms"
-                << " | Plugin: " << juce::String(pluginLatMs, 2) << " ms\n"
-                << "CPU audio: " << juce::String(latestTelemetry.cpuUsagePercent, 1) << " %"
-                << " | XRuns: " << latestTelemetry.xrunCount
-                << " | Bloques: " << juce::String(static_cast<juce::int64>(latestTelemetry.blocksProcessed));
+        devText << "Dispositivo: " << latestTelemetry.deviceName
+                << " (" << latestTelemetry.audioApiName << ") | "
+                << juce::String(latestTelemetry.sampleRate, 0) << " Hz | Buffer: "
+                << latestTelemetry.bufferSize << " muestras\n"
+                << "Latencia driver (E/S): " << juce::String(latencyInMs, 1) << " / " << juce::String(latencyOutMs, 1)
+                << " ms | Plugin: " << juce::String(pluginLatMs, 2) << " ms | CPU: "
+                << juce::String(latestTelemetry.cpuUsagePercent, 1) << " % | XRuns: "
+                << latestTelemetry.xrunCount;
     }
     else
     {
@@ -607,16 +774,16 @@ void MainComponent::timerCallback()
     audioDeviceInfoLabel.setText(devText, juce::dontSendNotification);
 
     diMeterLabel.setText(
-        "Entrada DI — RMS: " + formatDb(latestTelemetry.diRms)
-            + " | Pico: " + formatDb(latestTelemetry.diPeak)
+        "DI: RMS " + formatDb(latestTelemetry.diRms)
+            + " | Pico " + formatDb(latestTelemetry.diPeak)
             + (latestTelemetry.diClipped ? " [CLIP]" : ""),
         juce::dontSendNotification);
     diMeterLabel.setColour(juce::Label::textColourId,
                            latestTelemetry.diClipped ? colors::kErrorRed : colors::kOkGreen);
 
     outMeterLabel.setText(
-        juce::String::fromUTF8("Salida estéreo — RMS: ") + formatDb(latestTelemetry.outRms)
-            + " | Pico: " + formatDb(latestTelemetry.outPeak)
+        "OUT: RMS " + formatDb(latestTelemetry.outRms)
+            + " | Pico " + formatDb(latestTelemetry.outPeak)
             + (latestTelemetry.outClipped ? " [CLIP]" : ""),
         juce::dontSendNotification);
     outMeterLabel.setColour(juce::Label::textColourId,
@@ -629,90 +796,113 @@ void MainComponent::timerCallback()
 void MainComponent::paint(juce::Graphics& g)
 {
     g.fillAll(colors::kBackground);
-
-    const auto area = getLocalBounds().reduced(16);
-    g.setColour(colors::kPanelBorder);
-    g.drawRoundedRectangle(area.toFloat(), 6.0f, 1.0f);
 }
 
-void MainComponent::resized()
+void MainComponent::layoutRigTab()
 {
-    auto bounds = getLocalBounds().reduced(24);
+    auto b = rigTabContent.getLocalBounds().reduced(14);
 
-    auto header = bounds.removeFromTop(34);
-    versionLabel.setBounds(header.removeFromRight(290));
-    titleLabel.setBounds(header);
-
-    bounds.removeFromTop(10);
-
-    if (safeModeBannerVisible)
-    {
-        auto safeRow = bounds.removeFromTop(54);
-        safeModeContinueButton.setBounds(safeRow.removeFromRight(155).reduced(2));
-        safeModeRestoreButton.setBounds(safeRow.removeFromRight(185).reduced(2));
-        safeModeBanner.setBounds(safeRow.reduced(2));
-        bounds.removeFromTop(10);
-    }
-
-    auto controlBar = bounds.removeFromTop(36);
-    emergencyMuteButton.setBounds(controlBar.removeFromLeft(250));
-    controlBar.removeFromLeft(12);
-    audioSettingsButton.setBounds(controlBar.removeFromLeft(160));
-    controlBar.removeFromLeft(12);
-    resetClipButton.setBounds(controlBar.removeFromLeft(120));
-
-    bounds.removeFromTop(8);
-    monitorToggle.setBounds(bounds.removeFromTop(24));
-
-    bounds.removeFromTop(8);
-    auto gainRow = bounds.removeFromTop(28);
-    inputGainLabel.setBounds(gainRow.removeFromLeft(130));
-    inputGainSlider.setBounds(gainRow.removeFromLeft(260));
+    auto gainRow = b.removeFromTop(28);
+    inputGainLabel.setBounds(gainRow.removeFromLeft(85));
+    inputGainSlider.setBounds(gainRow.removeFromLeft(270));
     gainRow.removeFromLeft(24);
-    outputGainLabel.setBounds(gainRow.removeFromLeft(110));
-    outputGainSlider.setBounds(gainRow.removeFromLeft(260));
+    outputGainLabel.setBounds(gainRow.removeFromLeft(65));
+    outputGainSlider.setBounds(gainRow.removeFromLeft(270));
 
-    bounds.removeFromTop(16);
-    rigHeaderLabel.setBounds(bounds.removeFromTop(24));
-    bounds.removeFromTop(6);
+    b.removeFromTop(12);
+    rigHeaderLabel.setBounds(b.removeFromTop(22));
+    b.removeFromTop(6);
 
-    auto vstRow = bounds.removeFromTop(34);
-    loadVst3Button.setBounds(vstRow.removeFromLeft(200));
+    auto vstRow = b.removeFromTop(32);
+    loadVst3Button.setBounds(vstRow.removeFromLeft(195));
     vstRow.removeFromLeft(8);
-    openEditorButton.setBounds(vstRow.removeFromLeft(190));
+    openEditorButton.setBounds(vstRow.removeFromLeft(185));
     vstRow.removeFromLeft(8);
-    unloadVst3Button.setBounds(vstRow.removeFromLeft(130));
-    vstRow.removeFromLeft(12);
-    bypassVst3Toggle.setBounds(vstRow.removeFromLeft(120));
+    unloadVst3Button.setBounds(vstRow.removeFromLeft(125));
+    vstRow.removeFromLeft(10);
+    bypassVst3Toggle.setBounds(vstRow.removeFromLeft(115));
+    vstRow.removeFromLeft(10);
+    restoreSnapshotButton.setBounds(vstRow.removeFromLeft(185));
 
-    bounds.removeFromTop(8);
-    auto snapRow = bounds.removeFromTop(32);
-    captureSnapshotButton.setBounds(snapRow.removeFromLeft(185));
-    snapRow.removeFromLeft(8);
-    restoreSnapshotButton.setBounds(snapRow.removeFromLeft(195));
+    b.removeFromTop(6);
+    autoRestoreLastSceneToggle.setBounds(b.removeFromTop(24));
 
-    bounds.removeFromTop(6);
-    rigStatusLabel.setBounds(bounds.removeFromTop(26));
+    b.removeFromTop(4);
+    rigStatusLabel.setBounds(b.removeFromTop(24));
 
-    bounds.removeFromTop(10);
-    auto standaloneRow = bounds.removeFromTop(32);
-    launchStandaloneButton.setBounds(standaloneRow.removeFromLeft(220));
+    // §9.4 Save sound form
+    b.removeFromTop(14);
+    saveSectionLabel.setBounds(b.removeFromTop(22));
+    b.removeFromTop(6);
+
+    auto saveRow1 = b.removeFromTop(28);
+    sceneNameInput.setBounds(saveRow1.removeFromLeft(280));
+    saveRow1.removeFromLeft(8);
+    sceneCategoryBox.setBounds(saveRow1.removeFromLeft(145));
+    saveRow1.removeFromLeft(8);
+    sceneTuningBox.setBounds(saveRow1.removeFromLeft(145));
+    saveRow1.removeFromLeft(8);
+    presetHintInput.setBounds(saveRow1);
+
+    b.removeFromTop(6);
+    auto saveRow2 = b.removeFromTop(30);
+    saveSoundButton.setBounds(saveRow2.removeFromRight(220));
+    saveRow2.removeFromRight(8);
+    sceneNotesInput.setBounds(saveRow2);
+
+    // Standalone handoff
+    b.removeFromTop(16);
+    auto standaloneRow = b.removeFromTop(32);
+    launchStandaloneButton.setBounds(standaloneRow.removeFromLeft(215));
     standaloneRow.removeFromLeft(8);
-    reclaimAudioButton.setBounds(standaloneRow.removeFromLeft(140));
+    reclaimAudioButton.setBounds(standaloneRow.removeFromLeft(135));
     standaloneRow.removeFromLeft(8);
     openInstallFolderButton.setBounds(standaloneRow.removeFromLeft(155));
     standaloneRow.removeFromLeft(8);
     openPresetsFolderButton.setBounds(standaloneRow.removeFromLeft(210));
 
-    bounds.removeFromTop(16);
-    audioDeviceInfoLabel.setBounds(bounds.removeFromTop(70));
+    b.removeFromTop(14);
+    audioDeviceInfoLabel.setBounds(b.removeFromTop(48));
+    b.removeFromTop(6);
+    ampliTubeStatusLabel.setBounds(b.removeFromTop(24));
+}
+
+void MainComponent::resized()
+{
+    auto bounds = getLocalBounds().reduced(16);
+
+    auto header = bounds.removeFromTop(30);
+    versionLabel.setBounds(header.removeFromRight(250));
+    titleLabel.setBounds(header);
 
     bounds.removeFromTop(8);
-    diMeterLabel.setBounds(bounds.removeFromTop(24));
-    bounds.removeFromTop(4);
-    outMeterLabel.setBounds(bounds.removeFromTop(24));
 
-    bounds.removeFromTop(14);
-    ampliTubeStatusLabel.setBounds(bounds.removeFromTop(88));
+    if (safeModeBannerVisible)
+    {
+        auto safeRow = bounds.removeFromTop(48);
+        safeModeContinueButton.setBounds(safeRow.removeFromRight(150).reduced(2));
+        safeModeRestoreButton.setBounds(safeRow.removeFromRight(180).reduced(2));
+        safeModeBanner.setBounds(safeRow.reduced(2));
+        bounds.removeFromTop(8);
+    }
+
+    // Persistent Master Safety Bar
+    auto masterRow = bounds.removeFromTop(34);
+    emergencyMuteButton.setBounds(masterRow.removeFromLeft(240));
+    masterRow.removeFromLeft(8);
+    audioSettingsButton.setBounds(masterRow.removeFromLeft(145));
+    masterRow.removeFromLeft(8);
+    resetClipButton.setBounds(masterRow.removeFromLeft(105));
+    masterRow.removeFromLeft(12);
+    monitorToggle.setBounds(masterRow);
+
+    bounds.removeFromTop(6);
+    auto meterRow = bounds.removeFromTop(22);
+    diMeterLabel.setBounds(meterRow.removeFromLeft(meterRow.getWidth() / 2));
+    outMeterLabel.setBounds(meterRow);
+
+    bounds.removeFromTop(10);
+    tabs.setBounds(bounds);
+    layoutRigTab();
 }
 } // namespace omnitube::ui
