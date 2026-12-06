@@ -2,34 +2,35 @@
 
 - **Fecha de última actualización**: 2026-12-06
 - **Versión del proyecto**: `0.1.0-dev` (definida en `VERSION`)
-- **Rama y último commit relevante**: `main` (repositorio Git local inicializado en esta sesión; commit de Fase 0 en curso, sin remoto `origin` todavía)
-- **Fase activa**: Fase 0 (Preparación y base compilable)
-- **Tarea actualmente en desarrollo**: `OMNI-001` / `OMNI-002` (bloqueadas localmente en compilación)
+- **Rama y último commit relevante**: `main` (último commit previo `435b03d`; commit de verificación `OMNI-001`/`OMNI-002` y sincronización con `fabi799/OmniTube5` en curso)
+- **Fase activa**: Transición de Fase 0 (VERIFIED) a Fase 1/2 (`OMNI-010` / `OMNI-020`)
+- **Tarea actualmente en desarrollo**: `OMNI-003` (sincronización con repositorio privado `fabi799/OmniTube5`) y `OMNI-020` (integración AmpliTube VST3 + editor nativo)
 - **Estado exacto de tareas**:
-  - `OMNI-000`: **VERIFIED (local)** — inventario real, Git local `main`, verificación `.gitignore` (`references/` excluido), creación de los 7 documentos faltantes de continuidad. Remoto GitHub (`OMNI-003`) pendiente de `gh auth login`.
-  - `OMNI-001`: **BLOCKED** — `ADR-0001` completado en `DECISIONS.md` con auditoría de las 5 referencias locales y licencias SPDX exactas; PoC compilable bloqueada por falta de MSVC/Windows SDK/CMake.
-  - `OMNI-002`: **BLOCKED (IMPLEMENTED sin compilar)** — CMake fijado a JUCE 9.0.6 (`654bdbc7a9db0dae90849b44abe91f339e9f0768`), scripts PowerShell 5.1 (`setup/build/test/package`), `omnitube_core`, `OmniTube5` y `OmniTube5Tests` implementados en código fuente, pero sin compilar ni ejecutar todavía por ausencia de toolchain C++.
-- **Archivos creados/modificados en esta sesión**:
-  - Raíz: `VERSION`, `ARCHITECTURE.md`, `THIRD_PARTY_LICENSES.md`, `KNOWN_ISSUES.md`, `CHANGELOG.md`, `README.md`, `TEST_REPORT.md`, `DECISIONS.md`, `AGENTS.md`, `ROADMAP.md`, `HANDOFF.md`, `CMakeLists.txt`
-  - CMake/Scripts: `cmake/Dependencies.cmake`, `scripts/setup.ps1`, `scripts/build.ps1`, `scripts/test.ps1`, `scripts/package.ps1`
-  - Código fuente: `src/core/OmniTubeVersion.h.in`, `src/core/AudioMath.h`, `src/core/AppPaths.h/.cpp`, `src/core/RecoveryJournal.h/.cpp`, `src/amplitube/AmpliTubeLocator.h/.cpp`, `src/audio/AudioEngine.h/.cpp`, `src/ui/OmniLookAndFeel.h/.cpp`, `src/ui/MainComponent.h/.cpp`, `src/ui/MainWindow.h/.cpp`, `src/main.cpp`
-  - Pruebas: `tests/TestMain.cpp`, `tests/CoreTests.cpp`
+  - `OMNI-000`: **VERIFIED**
+  - `OMNI-001`: **VERIFIED** (`ADR-0001 ACCEPTED`, PoC real contra `AmpliTube 5.vst3` v5.10.9 en verde)
+  - `OMNI-002`: **VERIFIED** (Debug WASAPI + Release ASIO compilados, `OmniTube5Tests` 9/9 PASS en Debug y Release, paquete portable ZIP + SHA-256 generado)
+  - `OMNI-003`: **IN_PROGRESS** (`gh` autenticado como `fabi799`; pendiente crear/vincular repo privado y push)
+  - `OMNI-010`: **IMPLEMENTED** (`AudioEngine` compilado con WASAPI y ASIO; falta prueba física con Behringer UMC204HD)
+  - `OMNI-020`: **IN_PROGRESS** (`Vst3PluginHost` probado contra `AmpliTube 5.vst3` real; falta integrar editor nativo en GUI, `ScanWorker` y botón Standalone)
+- **Archivos modificados/añadidos en este hito**:
+  - `cmake/Dependencies.cmake`, `CMakeLists.txt`, `src/resources/OmniTube5.rc.in`
+  - `scripts/setup.ps1`, `scripts/build.ps1`, `scripts/test.ps1`, `scripts/package.ps1`
+  - `src/core/AppPaths.cpp`, `src/amplitube/Vst3PluginHost.h`, `src/amplitube/Vst3PluginHost.cpp`
+  - `tests/TestMain.cpp`, `tests/CoreTests.cpp`, `tests/Vst3ProbeMain.cpp`
+  - `DECISIONS.md`, `TEST_REPORT.md`, `KNOWN_ISSUES.md`, `ROADMAP.md`, `CHANGELOG.md`, `AGENTS.md`, `HANDOFF.md`
 - **Funcionalidades realmente verificadas**:
-  - Inicialización Git local (`main`) con identidad local temporal (`OmniTube5 Local <omnitube5@local.invalid>`) y exclusión verificada de `references/`.
-  - Auditoría de revisiones y licencias SPDX de `JUCE` 9.0.6, `AmpForge`, `Plectrify`, `PitchDetectorTuner` y `GuitarToolkit`.
-  - Validación sintáctica PowerShell 5.1 de los 4 scripts y ejecución real de `scripts/setup.ps1` (detectó `AmpliTube 5.exe`, `AmpliTube 5.vst3` y `UMC ASIO Driver`).
-- **Estado de compilación**: **NO COMPILADO** (sin ejecutable estable ni de desarrollo todavía; bloqueado por ausencia de MSVC/Windows SDK/CMake).
-- **Último ejecutable estable disponible**: ninguno.
-- **Último comando ejecutado**: `powershell -ExecutionPolicy Bypass -File .\scripts\setup.ps1` (exit 2 esperado: falta CMake/MSVC/Windows SDK).
-- **Resultado de las últimas pruebas**: sintaxis PowerShell PASS (4/4); `setup.ps1` PASS; `OmniTube5Tests` pendiente de compilación.
-- **Errores / bloqueos pendientes**:
-  1. **Toolchain C++20 ausente**: faltan Visual Studio Build Tools (MSVC x64 + Windows 11 SDK) y CMake (>= 3.22). Requiere autorización explícita del usuario antes de instalar (§21, §25).
-  2. **GitHub CLI no autenticado**: `gh auth status` sin sesión; impide crear/vincular el repositorio privado `OmniTube5` y configurar CI.
-- **Decisiones técnicas recientes**:
-  - `ADR-0001` (provisional): C++20 + JUCE 9.0.6 (`654bdbc7...`, `LANGUAGES C CXX`) + CMake + MSVC x64; WASAPI por defecto (`OMNITUBE_ENABLE_ASIO=OFF`), ASIO nativo activable con `-EnableAsio` usando headers ASIO SDK 2.3 incluidos en JUCE 9.0.6.
-- **Próxima acción concreta**:
-  1. Tras autorización del usuario para instalar MSVC Build Tools + Windows 11 SDK + CMake, ejecutar `.\scripts\setup.ps1`, compilar `.\scripts\build.ps1 -Config Debug -JuceDir .\references\JUCE` y ejecutar `.\scripts\test.ps1 -Config Debug`.
+  - Compilación reproducible Windows x64 (`MSVC 14.44.35207`, `CMake 3.31.6-msvc6`, `Ninja 1.12.1`, `Windows 11 SDK 10.0.26100.0`, `JUCE 9.0.6` con `JUCE_MODULES_ONLY=ON`).
+  - Pruebas deterministas `OmniTube5Tests`: 9/9 suites PASS (0 fallos) en Debug y Release (`AudioMath`, matriz §32.1 de `RecoveryJournal`, `AmpliTubeLocator` solo lectura con Unicode).
+  - PoC real `OmniTube5Vst3Probe` contra `AmpliTube 5.vst3` v5.10.9: descubrimiento, instanciación mono->estéreo (`1/2`, latencia `7` muestras, `0` programas VST3, `2097` parámetros), procesamiento DI 440 Hz finita, captura opaca `13752` bytes validada en `RecoveryJournal`, descarga limpia y restauración en instancia nueva con `deltaRMS = 0.00 dB`.
+- **Estado de compilación**: **VERDE (Debug WASAPI y Release ASIO x64)**.
+- **Último ejecutable estable disponible**: `dist/stable/OmniTube5.exe` (Release x64 con WASAPI + ASIO).
+- **Último comando de compilación/prueba ejecutado**:
+  - `powershell -ExecutionPolicy Bypass -File .\scripts\build.ps1 -Config Release -EnableAsio -JuceDir .\references\JUCE -PromoteStable` -> PASS
+  - `powershell -ExecutionPolicy Bypass -File .\scripts\test.ps1 -Config Release` -> PASS (9/9)
+  - `.\build\Release\OmniTube5Vst3Probe.exe` -> PASS (`deltaRMS = 0.00 dB`)
+- **Errores pendientes**: ninguno en compilación ni pruebas automatizadas.
+- **Próxima acción concreta**: crear y verificar el repositorio privado `fabi799/OmniTube5` en GitHub y sincronizar la rama `main`.
 - **Siguientes tres tareas recomendadas**:
-  1. Compilar y verificar `OMNI-002` (Debug/Release x64 + `OmniTube5Tests` en verde).
-  2. Ejecutar PoC real de `AmpliTube 5.vst3` (`OMNI-001` / `OMNI-020`: detección, instanciación, editor nativo, procesamiento DI, `getStateInformation`/`setStateInformation` y restauración en nueva instancia).
-  3. Tras `gh auth login`, crear/vincular repositorio privado `OmniTube5`, sincronizar commits y añadir `.github/workflows/ci.yml` con SHAs completos verificados (`OMNI-003`).
+  1. Integrar `Vst3PluginHost` dentro de `AudioEngine` + ventana de editor nativo de AmpliTube 5 + botón Abrir Standalone (liberando ASIO) + subproceso `ScanWorker` (`OMNI-020`).
+  2. Probar físicamente `dist/stable/OmniTube5.exe` con **Behringer UMC204HD** en WASAPI y ASIO (`OMNI-010`).
+  3. Implementar biblioteca de escenas «Mis sonidos» (`OMNI-030`) y afinador `OmniTune` reutilizando el núcleo DSP MIT de `PitchDetectorTuner` (`OMNI-040`).

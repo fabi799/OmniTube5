@@ -231,10 +231,12 @@ public:
     {
         beginTest("Read-only preset scan handles Unicode and preserves originals untouched");
         ScopedTempDir tmp;
-        const auto subDir = tmp.get().getChildFile("Rock Español");
+        const auto expectedFolder = juce::String::fromUTF8("Rock Español");
+        const auto expectedName = juce::String::fromUTF8("Solo Strat Ñ");
+        const auto subDir = tmp.get().getChildFile(expectedFolder);
         expect(subDir.createDirectory());
 
-        const auto presetFile = subDir.getChildFile("Solo Strat Ñ.at5p");
+        const auto presetFile = subDir.getChildFile(expectedName + ".at5p");
         const juce::String payload("SYNTHETIC_PRESET_FIXTURE_DATA");
         expect(presetFile.replaceWithText(payload));
         const auto beforeTime = presetFile.getLastModificationTime();
@@ -244,8 +246,8 @@ public:
         expectEquals(static_cast<int>(scanned.size()), 1);
         if (!scanned.empty())
         {
-            expectEquals(scanned[0].displayName, juce::String("Solo Strat Ñ"));
-            expectEquals(scanned[0].relativeFolder, juce::String("Rock Español"));
+            expectEquals(scanned[0].displayName, expectedName);
+            expectEquals(scanned[0].relativeFolder, expectedFolder);
             expectEquals(scanned[0].extension, juce::String(".at5p"));
             expectEquals(scanned[0].sizeBytes, beforeSize);
         }

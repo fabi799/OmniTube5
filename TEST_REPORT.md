@@ -6,8 +6,8 @@ Registro real de comprobaciones, compilaciones y pruebas ejecutadas. Ningún res
 
 - **Sistema operativo**: Windows 11 x64 (`C:\`, `D:\`)
 - **Git**: `C:\Program Files\Git\cmd\git.exe` (`git version 2.56.1.windows.2`)
-- **GitHub CLI**: `C:\Program Files\GitHub CLI\gh.exe` (`gh version 2.106.1`), no autenticado (`You are not logged into any GitHub hosts`)
-- **Toolchain C++**: **AUSENTE** (sin MSVC/Visual Studio, sin CMake, sin Windows SDK headers/libs)
+- **GitHub CLI**: `C:\Program Files\GitHub CLI\gh.exe` (`gh version 2.106.1`), autenticado en cuenta `fabi799` (verificado fuera de sandbox)
+- **Toolchain C++**: **INSTALADO Y VERIFICADO** — `MSVC 14.44.35207` (cl `19.44.35230.0`, VS 2022 BuildTools), `Windows 11 SDK 10.0.26100.0`, `CMake 3.31.6-msvc6`, `Ninja 1.12.1`
 - **Software/hardware de audio detectado localmente**:
   - `AmpliTube 5` v5.10.9 (`C:\Program Files\IK Multimedia\AmpliTube 5\AmpliTube 5.exe`)
   - `AmpliTube 5.vst3` (`C:\Program Files\Common Files\VST3\AmpliTube 5.vst3`)
@@ -24,10 +24,19 @@ Registro real de comprobaciones, compilaciones y pruebas ejecutadas. Ningún res
 | 2026-12-06 | `[System.Management.Automation.Language.Parser]::ParseFile(...)` sobre `scripts/*.ps1` | Sintaxis PowerShell 5.1 de `setup.ps1`, `build.ps1`, `test.ps1`, `package.ps1` | **PASS** | 0 errores de sintaxis en los 4 scripts. |
 | 2026-12-06 | `powershell -ExecutionPolicy Bypass -File .\scripts\setup.ps1` | Diagnóstico reproducible de entorno (solo lectura) | **PASS (exit 2 esperado)** | Detecta correctamente Git, `gh`, `references\JUCE`, `AmpliTube 5.exe`, `AmpliTube 5.vst3`, `UMC ASIO Driver` y reporta falta de CMake/MSVC/Windows SDK sin instalar nada automáticamente. |
 
+| 2026-12-06 | `powershell -ExecutionPolicy Bypass -File .\scripts\setup.ps1` (tras instalar BuildTools) | Diagnóstico completo de entorno | **PASS (exit 0)** | Detectados Git, `gh`, CMake `3.31.6-msvc6`, Ninja `1.12.1`, MSVC `14.44.35207`, Windows SDK `10.0.26100.0`, `references\JUCE`, `AmpliTube 5.exe`, `AmpliTube 5.vst3`, `UMC ASIO Driver`. |
+| 2026-12-06 | `powershell -ExecutionPolicy Bypass -File .\scripts\build.ps1 -Config Debug -JuceDir .\references\JUCE` | Compilación Debug x64 WASAPI (`OMNI-002`) | **PASS** | Compilados `omnitube_core`, `OmniTube5.exe` y `OmniTube5Tests.exe` (0 errores). |
+| 2026-12-06 | `powershell -ExecutionPolicy Bypass -File .\scripts\test.ps1 -Config Debug` | Suite automatizada Debug (`OMNI-002`) | **PASS** | `9 test suites, 0 failures` (`AudioMathTests` 17/17, `RecoveryJournalTests` §32.1 46/46, `AmpliTubeLocatorTests` 10/10) en `0.21 s`. |
+| 2026-12-06 | `powershell -ExecutionPolicy Bypass -File .\scripts\build.ps1 -Config Release -EnableAsio -JuceDir .\references\JUCE -PromoteStable` | Compilación Release x64 con ASIO (`JUCE_ASIO=1`) + promoción estable | **PASS** | Compilados `OmniTube5.exe`, `OmniTube5Tests.exe` y `OmniTube5Vst3Probe.exe`; promovido a `dist/stable/OmniTube5.exe`. |
+| 2026-12-06 | `powershell -ExecutionPolicy Bypass -File .\scripts\test.ps1 -Config Release` | Suite automatizada Release (`OMNI-002`) | **PASS** | `9 test suites, 0 failures` en `0.23 s`. |
+| 2026-12-06 | `powershell -ExecutionPolicy Bypass -File .\scripts\package.ps1 -Config Release -Channel development` | Empaquetado portable ZIP + SHA-256 | **PASS** | Generado `OmniTube5-0.1.0-dev-win-x64-portable.zip` + `SHA256SUMS.txt`. |
+| 2026-12-06 | `.\build\Release\OmniTube5Vst3Probe.exe` (fuera de sandbox) | PoC real con `AmpliTube 5.vst3` v5.10.9 (`OMNI-001` / `OMNI-020`) | **PASS** | Descubierto `AmpliTube 5` (`IK Multimedia`, `5.10.9`), instanciado `1/2` @ 48 kHz / 256 muestras, latencia `7` muestras, `0` programas VST3, `2097` parámetros, DI 440 Hz finita (`avgRMS=-87.88 dBFS`), estado opaco `13752` bytes (`SHA-256 b6f6c115...`) validado en `RecoveryJournal`, descarga limpia y restauración en instancia #2 con `deltaRMS=0.00 dB`. |
+
 ## Pruebas pendientes (NO verificadas todavía)
 
-- [ ] Compilación Debug y Release x64 con MSVC + CMake + JUCE 9.0.6 (`OMNI-002`).
-- [ ] Ejecución de `OmniTube5Tests.exe` (`AudioMathTests`, matriz de regresión §32.1 de `RecoveryJournalTests`, `AmpliTubeLocatorTests`) (`OMNI-002`).
-- [ ] PoC ejecutable de detección, instanciación, editor nativo, procesamiento DI, `getStateInformation`/`setStateInformation` y restauración en nueva instancia con `AmpliTube 5.vst3` (`OMNI-001`, `OMNI-020`).
+- [x] Compilación Debug WASAPI y Release ASIO x64 con MSVC + CMake + JUCE 9.0.6 (`OMNI-002`).
+- [x] Ejecución de `OmniTube5Tests.exe` en Debug y Release (`AudioMathTests`, matriz §32.1 de `RecoveryJournalTests`, `AmpliTubeLocatorTests`).
+- [x] PoC headless de detección, instanciación, procesamiento DI, `getStateInformation`/`setStateInformation` y restauración en nueva instancia con `AmpliTube 5.vst3` (`OMNI-001`).
+- [ ] Apertura del editor nativo gráfico de `AmpliTube 5.vst3` dentro de `OmniTube5.exe` y flujo completo con preset personal del usuario (`OMNI-020`, `OMNI-030`).
 - [ ] Verificación de audio físico con **Behringer UMC204HD** en WASAPI compartido/exclusivo y ASIO (`OMNI-010`).
 - [ ] Verificación cuantitativa de afinador con señales sintéticas y con guitarra real Squier Affinity Stratocaster HSS (`OMNI-040`).

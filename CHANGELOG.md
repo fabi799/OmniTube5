@@ -18,6 +18,7 @@ Todos los cambios relevantes del proyecto se registran aquí siguiendo [Semantic
 - Interfaz nativa inicial `OmniTube5` (`src/ui/`, `src/main.cpp`) con telemetría real, mute de emergencia, banner de Modo Seguro y estado de detección de AmpliTube 5.
 - Suite de pruebas unitarias `OmniTube5Tests` (`tests/CoreTests.cpp`, `tests/TestMain.cpp`) cubriendo matemáticas DSP, matriz de regresión §32.1 de `RecoveryJournal` y escaneo solo lectura de `AmpliTubeLocator`.
 
-### Bloqueos conocidos
-- Compilación y ejecución de pruebas C++ pendientes de instalación autorizada de Visual Studio Build Tools (MSVC x64 + Windows 11 SDK) y CMake.
-- Sincronización con repositorio privado remoto `OmniTube5` pendiente de autenticación con `gh auth login`.
+### Verificado
+- Compilación real Windows x64 (`MSVC 14.44.35207`, `CMake 3.31.6-msvc6`, `Ninja 1.12.1`, `Windows SDK 10.0.26100.0`, `JUCE_MODULES_ONLY=ON`) en Debug WASAPI y Release con ASIO (`JUCE_ASIO=1`), promoviendo `dist/stable/OmniTube5.exe`.
+- Pruebas automatizadas `OmniTube5Tests` (9/9 suites, 0 fallos en Debug y Release) y empaquetado portable ZIP + `SHA256SUMS.txt`.
+- Host real `Vst3PluginHost` y sonda `OmniTube5Vst3Probe` validados contra `AmpliTube 5.vst3` v5.10.9 (instanciación mono->estéreo `1/2`, latencia `7` muestras, `0` programas VST3, `2097` parámetros, captura/restauración de estado opaco `13752` bytes con `deltaRMS = 0.00 dB`).

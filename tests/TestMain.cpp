@@ -12,7 +12,16 @@ int main()
     for (int i = 0; i < numResults; ++i)
     {
         if (const auto* result = runner.getResult(i))
+        {
+            std::cout << "[" << (result->failures == 0 ? "PASS" : "FAIL") << "] "
+                      << result->unitTestName.toStdString() << " :: "
+                      << result->subcategoryName.toStdString()
+                      << " (passes=" << result->passes << ", failures=" << result->failures << ")"
+                      << std::endl;
+            for (const auto& msg : result->messages)
+                std::cout << "  -> " << msg.toStdString() << std::endl;
             totalFailures += result->failures;
+        }
     }
 
     std::cout << "OmniTube5Tests finished: " << numResults << " test suites, "

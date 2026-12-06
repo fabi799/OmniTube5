@@ -46,6 +46,12 @@ configure_file(
     @ONLY
 )
 
+configure_file(
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/resources/OmniTube5.rc.in"
+    "${CMAKE_CURRENT_BINARY_DIR}/generated/OmniTube5.rc"
+    @ONLY
+)
+
 # ---------------------------------------------------------------------------
 # omnitube_core — Decoupled non-UI engine, persistence, recovery, and locators
 # ---------------------------------------------------------------------------
@@ -57,6 +63,8 @@ add_library(omnitube_core STATIC
     src/core/RecoveryJournal.cpp
     src/amplitube/AmpliTubeLocator.h
     src/amplitube/AmpliTubeLocator.cpp
+    src/amplitube/Vst3PluginHost.h
+    src/amplitube/Vst3PluginHost.cpp
     src/audio/AudioEngine.h
     src/audio/AudioEngine.cpp
 )
@@ -67,8 +75,16 @@ target_include_directories(omnitube_core
         "${CMAKE_CURRENT_BINARY_DIR}/generated"
 )
 
+target_compile_options(omnitube_core
+    PUBLIC
+        $<$<CXX_COMPILER_ID:MSVC>:/utf-8 /bigobj /W3>
+)
+
 target_compile_definitions(omnitube_core
     PUBLIC
+        JUCE_GLOBAL_MODULE_SETTINGS_INCLUDED=1
+        JUCE_APPLICATION_NAME_STRING="OmniTube 5"
+        JUCE_APPLICATION_VERSION_STRING="${OMNITUBE_VERSION_STRING}"
         JUCE_WASAPI=1
         JUCE_DIRECTSOUND=1
         JUCE_ASIO=${OMNITUBE_ASIO_ENABLED_INT}
@@ -101,21 +117,20 @@ endif()
 # ---------------------------------------------------------------------------
 # OmniTube5 — Native Windows x64 Desktop Workstation GUI
 # ---------------------------------------------------------------------------
-juce_add_gui_app(OmniTube5
-    PRODUCT_NAME "OmniTube 5"
-    COMPANY_NAME "OmniTube5"
-    VERSION "${OMNITUBE_VERSION_MAJOR}.${OMNITUBE_VERSION_MINOR}.${OMNITUBE_VERSION_PATCH}"
+add_executable(OmniTube5 WIN32
+    src/main.cpp
+    src/ui/OmniLookAndFeel.h
+    src/ui/OmniLookAndFeel.cpp
+    src/ui/MainComponent.h
+    src/ui/MainComponent.cpp
+    src/ui/MainWindow.h
+    src/ui/MainWindow.cpp
+    "${CMAKE_CURRENT_BINARY_DIR}/generated/OmniTube5.rc"
 )
 
-target_sources(OmniTube5
+target_compile_definitions(OmniTube5
     PRIVATE
-        src/main.cpp
-        src/ui/OmniLookAndFeel.h
-        src/ui/OmniLookAndFeel.cpp
-        src/ui/MainComponent.h
-        src/ui/MainComponent.cpp
-        src/ui/MainWindow.h
-        src/ui/MainWindow.cpp
+        JUCE_STANDALONE_APPLICATION=1
 )
 
 target_link_libraries(OmniTube5
@@ -124,9 +139,6 @@ target_link_libraries(OmniTube5
         juce::juce_gui_basics
         juce::juce_gui_extra
         juce::juce_audio_utils
-    PUBLIC
-        juce::juce_recommended_config_flags
-        juce::juce_recommended_warning_flags
 )
 
 # ---------------------------------------------------------------------------
@@ -135,23 +147,36 @@ target_link_libraries(OmniTube5
 if(OMNITUBE_BUILD_TESTS)
     enable_testing()
 
-    juce_add_console_app(OmniTube5Tests
-        PRODUCT_NAME "OmniTube5Tests"
+    add_executable(OmniTube5Tests
+        tests/TestMain.cpp
+        tests/CoreTests.cpp
     )
 
-    target_sources(OmniTube5Tests
+    target_compile_definitions(OmniTube5Tests
         PRIVATE
-            tests/TestMain.cpp
-            tests/CoreTests.cpp
+            JUCE_STANDALONE_APPLICATION=0
     )
 
     target_link_libraries(OmniTube5Tests
         PRIVATE
             omnitube_core
-        PUBLIC
-            juce::juce_recommended_config_flags
-            juce::juce_recommended_warning_flags
     )
 
     add_test(NAME OmniTube5CoreTests COMMAND OmniTube5Tests)
+
+    # Local-only VST3 PoC probe (NOT registered in CTest so CI never depends on licensed AmpliTube)
+    add_executable(OmniTube5Vst3Probe
+        tests/Vst3ProbeMain.cpp
+    )
+
+    target_compile_definitions(OmniTube5Vst3Probe
+        PRIVATE
+            JUCE_STANDALONE_APPLICATION=0
+    )
+
+    target_link_libraries(OmniTube5Vst3Probe
+        PRIVATE
+            omnitube_core
+            juce::juce_gui_basics
+    )
 endif()

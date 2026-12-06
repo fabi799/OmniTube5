@@ -1,13 +1,18 @@
 # DECISIONS — OmniTube5
 
-Registro de decisiones arquitectónicas (ADR). Estado actual: **ADR-0001 PROVISIONAL** (arquitectura fijada tras auditoría de referencias locales; PoC compilable bloqueada localmente hasta instalar MSVC/Windows SDK/CMake). Las preferencias y requisitos de `PROJECT_SPEC.md` siguen vigentes.
+Registro de decisiones arquitectónicas (ADR). Estado actual: **ADR-0001 ACCEPTED** (arquitectura verificada con compilación Debug WASAPI, Release ASIO, `OmniTube5Tests` al 100 % y PoC real contra `AmpliTube 5.vst3` v5.10.9). Las preferencias y requisitos de `PROJECT_SPEC.md` siguen vigentes.
 
 ## ADR-0001 — Arquitectura y dependencias iniciales
 
-- **Estado**: PROVISIONAL (bloqueado localmente en compilación de PoC por ausencia de toolchain C++/CMake/Windows SDK).
+- **Estado**: **ACCEPTED** (verificado el 2026-12-06).
 - **Fecha**: 2026-12-06.
 - **Tarea**: `OMNI-001`.
-- **Decisión**: Desarrollar OmniTube 5 como aplicación nativa de escritorio en **C++20 + JUCE 9.0.6 (commit fijado `654bdbc7a9db0dae90849b44abe91f339e9f0768`, `LANGUAGES C CXX`) + CMake (>= 3.22) + MSVC x64 (Windows 11 x64)**, usando directamente las APIs oficiales de JUCE (`AudioDeviceManager`, `AudioPluginFormatManager`, `VST3PluginFormat`, `AudioPluginInstance`, inspiradas en `extras/AudioPluginHost`) sin hacer fork de AmpForge ni Plectrify.
+- **Decisión**: Desarrollar OmniTube 5 como aplicación nativa de escritorio en **C++20 + JUCE 9.0.6 (commit fijado `654bdbc7a9db0dae90849b44abe91f339e9f0768`, `LANGUAGES C CXX`, `JUCE_MODULES_ONLY=ON`) + CMake (`3.31.6-msvc6`) + Ninja Multi-Config (`1.12.1`) + MSVC x64 (`14.44.35207`, Windows 11 SDK `10.0.26100.0`)**, usando directamente las APIs oficiales de JUCE (`AudioDeviceManager`, `AudioPluginFormatManager`, `VST3PluginFormat`, `AudioPluginInstance`, inspiradas en `extras/AudioPluginHost`) sin hacer fork de AmpForge ni Plectrify.
+- **Nota técnica verificada (`JUCE_MODULES_ONLY=ON`)**: `juceaide.exe` en JUCE 9.0.6 usa `main(int, char**)` ANSI y falla con rutas Windows que contienen caracteres no ASCII (p. ej. `Fabisuç`). Activar la opción oficial `JUCE_MODULES_ONLY=ON` configura todos los módulos `juce::juce_*` sin depender de `juceaide`, sustituyendo el `.rc` por `src/resources/OmniTube5.rc.in` configurado por CMake.
+- **Resultado de la PoC real (§30.3)**:
+  - `OmniTube5Tests` (Debug WASAPI y Release ASIO): **9/9 suites PASS, 0 fallos**.
+  - `OmniTube5Vst3Probe.exe` contra `C:\Program Files\Common Files\VST3\AmpliTube 5.vst3`: descubrió `AmpliTube 5` (`IK Multimedia`, `5.10.9`, `UID VST3-AmpliTube 5-203de07c-64d69c5c`), instanció bus mono->estéreo (`1/2`) a 48 kHz / 256 muestras (latencia reportada `7` muestras, `0` programas VST3 expuestos, `2097` parámetros), procesó DI sintético de 440 Hz con salida finita, capturó estado opaco (`13752` bytes, validado vía `RecoveryJournal`), descargó limpiamente y restauró en una instancia nueva con `deltaRMS = 0.00 dB`.
+  - **Implicación empírica para §9.4**: `AmpliTube 5.vst3` expone `0` programas VST3, confirmando que el flujo obligatorio de §9.4 (selección en el editor nativo + captura/restauración de estado VST3 opaco en escenas de OmniTube) es el mecanismo fiable.
 - **Alternativas descartadas**:
   - **Fork de AmpForge**: descartado como base directa porque acopla OmniTube 5 a su UI de pedalboard, añade headers VST2 innecesarios, usa JUCE 8.0.2 flotante y está bajo `AGPL-3.0`. Se conserva solo como referencia de patrones (p. ej., subproceso `ScanWorker`).
   - **Fork de Plectrify**: descartado porque su interfaz Svelte 5 + WebView2 introduce un segundo ecosistema (Node/pnpm/WebView2) con alto coste de adaptación y licencia `AGPL-3.0`.

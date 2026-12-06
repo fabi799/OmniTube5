@@ -16,7 +16,7 @@ juce::File resolveKnownFolder(REFKNOWNFOLDERID folderId)
     const HRESULT hr = SHGetKnownFolderPath(folderId, KF_FLAG_DEFAULT, nullptr, &rawPath);
     if (SUCCEEDED(hr) && rawPath != nullptr)
     {
-        juce::File resolved(juce::String(rawPath));
+        juce::File resolved { juce::String(rawPath) };
         CoTaskMemFree(rawPath);
         return resolved;
     }

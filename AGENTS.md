@@ -25,9 +25,9 @@
 
 **Prioridad del núcleo:** audio real, AmpliTube VST3, recuperación segura de escenas y afinador.
 
-## Arquitectura decidida y comandos reales (`ADR-0001` provisional, 2026-12-06)
+## Arquitectura decidida y comandos reales (`ADR-0001` ACCEPTED, 2026-12-06)
 
-- **Stack fijado**: C++20, **JUCE 9.0.6** (commit `654bdbc7a9db0dae90849b44abe91f339e9f0768`, `LANGUAGES C CXX`), CMake >= 3.22, MSVC x64 (Windows 11 x64). Detalles en `DECISIONS.md` y `ARCHITECTURE.md`.
+- **Stack fijado**: C++20, **JUCE 9.0.6** (commit `654bdbc7a9db0dae90849b44abe91f339e9f0768`, `LANGUAGES C CXX`, `JUCE_MODULES_ONLY=ON`), CMake `3.31.6-msvc6`, `Ninja Multi-Config` (`1.12.1`), MSVC x64 `14.44.35207` y Windows 11 SDK `10.0.26100.0`. Detalles en `DECISIONS.md` y `ARCHITECTURE.md`.
 - **Audio**: WASAPI habilitado por defecto (`JUCE_WASAPI=1`); ASIO nativo opcional mediante `-DOMNITUBE_ENABLE_ASIO=ON` (`JUCE_ASIO=1`, `JUCE_ASIO_USE_EXTERNAL_SDK=0`, usando headers ASIO SDK 2.3 incluidos en JUCE 9.0.6, sujeto a §32.2).
 - **Reglas del hilo de audio**: prohibido I/O de disco, red, asignaciones dinámicas, mutex bloqueantes o llamadas UI en el callback de audio; telemetría lock-free (`std::atomic`) y rampas suavizadas (`juce::SmoothedValue`).
 - **Comandos reproducibles (PowerShell 5.1)**:
@@ -35,5 +35,6 @@
   - Compilación Debug WASAPI: `powershell -ExecutionPolicy Bypass -File .\scripts\build.ps1 -Config Debug -JuceDir .\references\JUCE`
   - Compilación Release con ASIO: `powershell -ExecutionPolicy Bypass -File .\scripts\build.ps1 -Config Release -EnableAsio -JuceDir .\references\JUCE`
   - Pruebas automatizadas (CTest + `OmniTube5Tests`): `powershell -ExecutionPolicy Bypass -File .\scripts\test.ps1 -Config Debug`
+  - Sonda local VST3 real (solo local, fuera de CTest): `.\build\Release\OmniTube5Vst3Probe.exe`
   - Empaquetado portable: `powershell -ExecutionPolicy Bypass -File .\scripts\package.ps1 -Config Release`
 - **Protocolo GitHub (§29, §31)**: una vez autenticada la cuenta (`gh auth login`) y verificada la identidad/privacidad del repositorio `OmniTube5` (`origin`), sincronizar hitos verificados mediante commits descriptivos y `push` sin `force push` ni cambios de visibilidad; reservar Releases estables a aprobación explícita. Si GitHub no está autenticado o disponible, continuar trabajando en Git local y conservar commits listos para sincronizar.
