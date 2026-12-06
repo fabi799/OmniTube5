@@ -1,10 +1,14 @@
 #include "amplitube/AmpliTubeLocator.h"
+#include "amplitube/Vst3PluginHost.h"
+#include "audio/AudioEngine.h"
 #include "core/AppPaths.h"
 #include "core/AudioMath.h"
 #include "core/RecoveryJournal.h"
 
+#include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_core/juce_core.h>
 #include <cmath>
+#include <cstring>
 #include <limits>
 #include <vector>
 
@@ -258,7 +262,177 @@ public:
     }
 };
 
+class GainTestPlugin final : public juce::AudioPluginInstance
+{
+public:
+    GainTestPlugin()
+        : AudioPluginInstance(BusesProperties()
+                                  .withInput("Input", juce::AudioChannelSet::mono(), true)
+                                  .withOutput("Output", juce::AudioChannelSet::stereo(), true))
+    {
+    }
+
+    const juce::String getName() const override { return "GainTestPlugin"; }
+    void prepareToPlay(double, int) override {}
+    void releaseResources() override {}
+
+    void processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer&) override
+    {
+        const int numSamples = buffer.getNumSamples();
+        const int numCh = buffer.getNumChannels();
+        // Copy/process output channels from ch 0 in reverse order so ch 0 isn't overwritten before ch 1 reads it
+        for (int ch = numCh - 1; ch >= 0; --ch)
+        {
+            const float* in = buffer.getReadPointer(0);
+            float* out = buffer.getWritePointer(ch);
+            for (int i = 0; i < numSamples; ++i)
+            {
+                if (injectNaN)
+                    out[i] = std::numeric_limits<float>::quiet_NaN();
+                else
+                    out[i] = in[i] * gain;
+            }
+        }
+    }
+
+    double getTailLengthSeconds() const override { return 0.0; }
+    bool acceptsMidi() const override { return false; }
+    bool producesMidi() const override { return false; }
+    juce::AudioProcessorEditor* createEditor() override { return nullptr; }
+    bool hasEditor() const override { return false; }
+    int getNumPrograms() override { return 1; }
+    int getCurrentProgram() override { return 0; }
+    void setCurrentProgram(int) override {}
+    const juce::String getProgramName(int) override { return "Default"; }
+    void changeProgramName(int, const juce::String&) override {}
+
+    void getStateInformation(juce::MemoryBlock& destData) override
+    {
+        destData.replaceAll(&gain, sizeof(gain));
+    }
+
+    void setStateInformation(const void* data, int sizeInBytes) override
+    {
+        if (data != nullptr && sizeInBytes == static_cast<int>(sizeof(gain)))
+            std::memcpy(&gain, data, sizeof(gain));
+    }
+
+    void fillInPluginDescription(juce::PluginDescription& desc) const override
+    {
+        desc.name = "GainTestPlugin";
+        desc.manufacturerName = "OmniTube5Tests";
+        desc.version = "1.0.0";
+        desc.pluginFormatName = "SyntheticTest";
+        desc.numInputChannels = 1;
+        desc.numOutputChannels = 2;
+    }
+
+    float gain = 2.0f;
+    bool injectNaN = false;
+};
+
+class PluginHostAudioRoutingTests final : public juce::UnitTest
+{
+public:
+    PluginHostAudioRoutingTests() : UnitTest("PluginHostAudioRoutingTests", "AudioEngine") {}
+
+    void runTest() override
+    {
+        beginTest("DI -> VST3 -> stereo routing, bypass, mute, NaN clamp, and state roundtrip");
+        AudioEngine engine;
+        auto testPlugin = std::make_unique<GainTestPlugin>();
+        testPlugin->gain = 2.0f;
+        auto* rawPlugin = testPlugin.get();
+
+        juce::PluginDescription desc;
+        testPlugin->fillInPluginDescription(desc);
+
+        expect(engine.loadPluginInstanceForTest(std::move(testPlugin), desc, 48000.0, 128));
+        engine.setInputGainLinear(1.0f);
+        engine.setOutputGainLinear(1.0f);
+        engine.setSoftwareMonitoringEnabled(true);
+        engine.setEmergencyMute(false);
+
+        std::vector<float> di(128, 0.25f);
+        std::vector<float> outL(128, 0.0f);
+        std::vector<float> outR(128, 0.0f);
+
+        // 1. Active plugin: 0.25 * 2.0 = 0.50 on both L/R
+        engine.processSyntheticBlockForTest(di.data(), outL.data(), outR.data(), 128);
+        expectWithinAbsoluteError(outL[64], 0.50f, 1.0e-4f);
+        expectWithinAbsoluteError(outR[64], 0.50f, 1.0e-4f);
+        expect(engine.getTelemetrySnapshot().pluginBlocksProcessed >= 1);
+
+        // 2. Capture state (gain = 2.0), mutate to 0.5, verify 0.125, then restore -> back to 0.50
+        juce::MemoryBlock savedState;
+        expect(engine.capturePluginState(savedState));
+        expect(savedState.getSize() == sizeof(float));
+
+        rawPlugin->gain = 0.5f;
+        engine.processSyntheticBlockForTest(di.data(), outL.data(), outR.data(), 128);
+        expectWithinAbsoluteError(outL[64], 0.125f, 1.0e-4f);
+
+        juce::String restoreErr;
+        expect(engine.restorePluginState(savedState, restoreErr));
+        engine.processSyntheticBlockForTest(di.data(), outL.data(), outR.data(), 128);
+        expectWithinAbsoluteError(outL[64], 0.50f, 1.0e-4f);
+
+        // 3. Bypass passes dry DI (0.25)
+        engine.setPluginBypassed(true);
+        engine.processSyntheticBlockForTest(di.data(), outL.data(), outR.data(), 128);
+        expectWithinAbsoluteError(outL[64], 0.25f, 1.0e-4f);
+        engine.setPluginBypassed(false);
+
+        // 4. Emergency mute produces exact silence
+        engine.setEmergencyMute(true);
+        engine.processSyntheticBlockForTest(di.data(), outL.data(), outR.data(), 128);
+        expectWithinAbsoluteError(outL[64], 0.0f, 1.0e-6f);
+        engine.setEmergencyMute(false);
+
+        // 5. Non-finite plugin output is clamped safely to 0.0f and counted
+        rawPlugin->injectNaN = true;
+        engine.processSyntheticBlockForTest(di.data(), outL.data(), outR.data(), 128);
+        expect(std::isfinite(outL[64]) && outL[64] == 0.0f);
+        expect(engine.getTelemetrySnapshot().nonFiniteBlocks >= 1);
+
+        engine.unloadVst3Plugin();
+        expect(!engine.isPluginLoaded());
+    }
+};
+
+class ScanWorkerSubprocessTests final : public juce::UnitTest
+{
+public:
+    ScanWorkerSubprocessTests() : UnitTest("ScanWorkerSubprocessTests", "AmpliTube") {}
+
+    void runTest() override
+    {
+        beginTest("Subprocess scanner rejects missing and invalid VST3 files without crashing host");
+        const auto testExeDir = juce::File::getSpecialLocation(juce::File::currentExecutableFile).getParentDirectory();
+        const auto workerExe = testExeDir.getChildFile("OmniTube5ScanWorker.exe");
+        expect(workerExe.existsAsFile());
+
+        std::vector<juce::PluginDescription> descs;
+        juce::String err;
+
+        // 1. Missing path
+        const auto missingFile = testExeDir.getChildFile("DoesNotExist_OmniTube5.vst3");
+        expect(!Vst3PluginHost::scanVst3InSubprocess(workerExe, missingFile, descs, err, 10000));
+        expect(err.isNotEmpty());
+
+        // 2. Corrupt dummy .vst3 file
+        ScopedTempDir tmp;
+        const auto fakeVst3 = tmp.get().getChildFile("CorruptDummy.vst3");
+        expect(fakeVst3.replaceWithText("NOT_A_REAL_VST3_BINARY"));
+        expect(!Vst3PluginHost::scanVst3InSubprocess(workerExe, fakeVst3, descs, err, 10000));
+        expect(err.isNotEmpty());
+        expect(descs.empty());
+    }
+};
+
 static AudioMathTests gAudioMathTests;
 static RecoveryJournalTests gRecoveryJournalTests;
 static AmpliTubeLocatorTests gAmpliTubeLocatorTests;
+static PluginHostAudioRoutingTests gPluginHostAudioRoutingTests;
+static ScanWorkerSubprocessTests gScanWorkerSubprocessTests;
 } // namespace omnitube::tests

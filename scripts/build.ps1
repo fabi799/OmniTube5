@@ -139,6 +139,11 @@ if (-not $exePath) {
 $devOutDir = Join-Path $repoRoot "dist\development\$Config"
 New-Item -ItemType Directory -Force -Path $devOutDir | Out-Null
 Copy-Item -Force $exePath (Join-Path $devOutDir "OmniTube5.exe")
+
+$workerPath = Join-Path $buildDir "$Config\OmniTube5ScanWorker.exe"
+if (Test-Path $workerPath) {
+    Copy-Item -Force $workerPath (Join-Path $devOutDir "OmniTube5ScanWorker.exe")
+}
 Write-Host "[OK] Compilacion de desarrollo guardada en: $devOutDir\OmniTube5.exe" -ForegroundColor Green
 
 if ($PromoteStable) {
@@ -149,6 +154,9 @@ if ($PromoteStable) {
     $stableOutDir = Join-Path $repoRoot "dist\stable"
     New-Item -ItemType Directory -Force -Path $stableOutDir | Out-Null
     Copy-Item -Force $exePath (Join-Path $stableOutDir "OmniTube5.exe")
+    if (Test-Path $workerPath) {
+        Copy-Item -Force $workerPath (Join-Path $stableOutDir "OmniTube5ScanWorker.exe")
+    }
     Write-Host "[OK] Compilacion promovida a: $stableOutDir\OmniTube5.exe" -ForegroundColor Green
 }
 

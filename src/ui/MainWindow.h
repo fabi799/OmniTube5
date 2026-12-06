@@ -11,6 +11,7 @@ class MainWindow final : public juce::DocumentWindow
 public:
     MainWindow(const juce::String& name,
                AudioEngine& engine,
+               RecoveryJournal& journal,
                const StartupDecision& startup,
                const AmpliTubeInstallationInfo& ampliTubeInfo);
 

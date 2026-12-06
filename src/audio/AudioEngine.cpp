@@ -6,18 +6,83 @@
 
 namespace omnitube
 {
-AudioEngine::AudioEngine() = default;
+AudioEngine::AudioEngine()
+{
+    prepareInternalBuffers(currentSampleRate, currentBlockSize);
+}
 
 AudioEngine::~AudioEngine()
 {
     shutdown();
 }
 
+void AudioEngine::prepareInternalBuffers(double sampleRate, int blockSize)
+{
+    currentSampleRate = (sampleRate > 0.0) ? sampleRate : 48000.0;
+    currentBlockSize = (blockSize > 0) ? blockSize : 256;
+
+    const int pluginCh = std::max({ 2,
+                                    pluginHost.getTotalNumInputChannels(),
+                                    pluginHost.getTotalNumOutputChannels() });
+    const int allocSamples = std::max(4096, currentBlockSize);
+    pluginProcessBuffer.setSize(pluginCh, allocSamples, false, true, false);
+    pluginMidiBuffer.ensureSize(2048);
+
+    smoothedInputGain.reset(currentSampleRate, 0.020);
+    smoothedOutputGain.reset(currentSampleRate, 0.020);
+    smoothedMuteGain.reset(currentSampleRate, 0.020);
+
+    smoothedInputGain.setCurrentAndTargetValue(targetInputGain.load(std::memory_order_relaxed));
+    smoothedOutputGain.setCurrentAndTargetValue(targetOutputGain.load(std::memory_order_relaxed));
+    const bool muted = emergencyMuted.load(std::memory_order_relaxed)
+                    || transitionMuted.load(std::memory_order_relaxed)
+                    || !softwareMonitoringEnabled.load(std::memory_order_relaxed);
+    smoothedMuteGain.setCurrentAndTargetValue(muted ? 0.0f : 1.0f);
+}
+
+template <typename Fn>
+void AudioEngine::withAudioCallbackPaused(Fn&& fn)
+{
+    const bool wasRegistered = callbackRegistered;
+    const bool deviceRunning = (deviceManager.getCurrentAudioDevice() != nullptr
+                                && deviceManager.getCurrentAudioDevice()->isPlaying());
+
+    transitionMuted.store(true, std::memory_order_relaxed);
+    if (wasRegistered && deviceRunning)
+        juce::Thread::sleep(25); // Allow click-free 20 ms fade-out before pausing RT callback
+
+    if (wasRegistered)
+    {
+        deviceManager.removeAudioCallback(this);
+        callbackRegistered = false;
+    }
+
+    fn();
+
+    if (auto* dev = deviceManager.getCurrentAudioDevice())
+    {
+        currentSampleRate = dev->getCurrentSampleRate() > 0.0 ? dev->getCurrentSampleRate() : currentSampleRate;
+        currentBlockSize = dev->getCurrentBufferSizeSamples() > 0 ? dev->getCurrentBufferSizeSamples() : currentBlockSize;
+    }
+
+    if (pluginHost.isLoaded())
+        pluginHost.prepareForAudio(currentSampleRate, currentBlockSize);
+    prepareInternalBuffers(currentSampleRate, currentBlockSize);
+
+    if (wasRegistered && !suspendedForExternal)
+    {
+        deviceManager.addAudioCallback(this);
+        callbackRegistered = true;
+    }
+
+    transitionMuted.store(false, std::memory_order_relaxed);
+}
+
 juce::String AudioEngine::initialiseDefaultDevice()
 {
     // Safe startup defaults (§7, §32.1)
     emergencyMuted.store(true, std::memory_order_relaxed);
-    softwareMonitoringEnabled.store(false, std::memory_order_relaxed);
+    softwareMonitoringEnabled.store(true, std::memory_order_relaxed);
 
     juce::String initError = deviceManager.initialiseWithDefaultDevices(1, 2);
 
@@ -90,12 +155,18 @@ void AudioEngine::shutdown()
         deviceManager.removeAudioCallback(this);
         callbackRegistered = false;
     }
+    pluginHost.unloadPlugin();
     deviceManager.closeAudioDevice();
 }
 
 void AudioEngine::suspendForExternalApp()
 {
     emergencyMuted.store(true, std::memory_order_relaxed);
+    if (callbackRegistered)
+    {
+        deviceManager.removeAudioCallback(this);
+        callbackRegistered = false;
+    }
     deviceManager.closeAudioDevice();
     suspendedForExternal = true;
 }
@@ -105,8 +176,84 @@ void AudioEngine::resumeAfterExternalApp()
     if (!suspendedForExternal)
         return;
 
+    emergencyMuted.store(true, std::memory_order_relaxed); // Always reclaim muted for ear safety
     suspendedForExternal = false;
     deviceManager.restartLastAudioDevice();
+    if (!callbackRegistered)
+    {
+        deviceManager.addAudioCallback(this);
+        callbackRegistered = true;
+    }
+}
+
+bool AudioEngine::loadVst3Plugin(const juce::PluginDescription& description, juce::String& outError)
+{
+    bool ok = false;
+    withAudioCallbackPaused([&]
+    {
+        pluginBlocksProcessed.store(0, std::memory_order_relaxed);
+        nonFiniteBlocks.store(0, std::memory_order_relaxed);
+        ok = pluginHost.loadPlugin(description, currentSampleRate, currentBlockSize, outError);
+    });
+    return ok;
+}
+
+bool AudioEngine::loadPluginInstanceForTest(std::unique_ptr<juce::AudioPluginInstance> testInstance,
+                                            const juce::PluginDescription& description,
+                                            double sampleRate,
+                                            int maxBlockSize)
+{
+    bool ok = false;
+    withAudioCallbackPaused([&]
+    {
+        currentSampleRate = sampleRate > 0.0 ? sampleRate : 48000.0;
+        currentBlockSize = maxBlockSize > 0 ? maxBlockSize : 256;
+        pluginBlocksProcessed.store(0, std::memory_order_relaxed);
+        nonFiniteBlocks.store(0, std::memory_order_relaxed);
+        ok = pluginHost.loadPluginInstanceForTest(std::move(testInstance), description, currentSampleRate, currentBlockSize);
+    });
+    return ok;
+}
+
+void AudioEngine::unloadVst3Plugin()
+{
+    withAudioCallbackPaused([&]
+    {
+        pluginHost.unloadPlugin();
+        pluginBlocksProcessed.store(0, std::memory_order_relaxed);
+    });
+}
+
+bool AudioEngine::capturePluginState(juce::MemoryBlock& outState)
+{
+    bool ok = false;
+    withAudioCallbackPaused([&]
+    {
+        ok = pluginHost.captureState(outState);
+    });
+    return ok;
+}
+
+bool AudioEngine::restorePluginState(const juce::MemoryBlock& state, juce::String& outError)
+{
+    bool ok = false;
+    withAudioCallbackPaused([&]
+    {
+        pluginBlocksProcessed.store(0, std::memory_order_relaxed);
+        nonFiniteBlocks.store(0, std::memory_order_relaxed);
+        ok = pluginHost.restoreState(state, outError);
+    });
+    return ok;
+}
+
+void AudioEngine::setPluginBypassed(bool bypassed) noexcept
+{
+    pluginBypassed.store(bypassed, std::memory_order_relaxed);
+}
+
+bool AudioEngine::isPluginBypassed() const noexcept
+{
+    return pluginBypassed.load(std::memory_order_relaxed);
 }
 
 void AudioEngine::setEmergencyMute(bool shouldMute) noexcept
@@ -122,6 +269,11 @@ bool AudioEngine::isEmergencyMuted() const noexcept
 void AudioEngine::setInputGainLinear(float gain) noexcept
 {
     targetInputGain.store(std::clamp(gain, 0.0f, 4.0f), std::memory_order_relaxed);
+}
+
+float AudioEngine::getInputGainLinear() const noexcept
+{
+    return targetInputGain.load(std::memory_order_relaxed);
 }
 
 void AudioEngine::setOutputGainLinear(float gain) noexcept
@@ -153,6 +305,8 @@ void AudioEngine::resetClipIndicators() noexcept
 AudioTelemetrySnapshot AudioEngine::getTelemetrySnapshot() const
 {
     AudioTelemetrySnapshot snap;
+    snap.suspendedForStandalone = suspendedForExternal;
+
     if (auto* dev = deviceManager.getCurrentAudioDevice())
     {
         snap.deviceOpen = dev->isOpen();
@@ -165,6 +319,16 @@ AudioTelemetrySnapshot AudioEngine::getTelemetrySnapshot() const
         snap.xrunCount = dev->getXRunCount();
     }
 
+    snap.pluginLoaded = pluginHost.isLoaded();
+    snap.pluginBypassed = pluginBypassed.load(std::memory_order_relaxed);
+    if (snap.pluginLoaded)
+    {
+        snap.pluginName = pluginHost.getLoadedDescription().name;
+        snap.pluginVersion = pluginHost.getLoadedDescription().version;
+        snap.pluginLatencySamples = pluginHost.getLatencySamples();
+    }
+    snap.pluginBlocksProcessed = pluginBlocksProcessed.load(std::memory_order_relaxed);
+
     snap.cpuUsagePercent = deviceManager.getCpuUsage() * 100.0;
     snap.diRms = diRms.load(std::memory_order_relaxed);
     snap.diPeak = diPeak.load(std::memory_order_relaxed);
@@ -175,6 +339,8 @@ AudioTelemetrySnapshot AudioEngine::getTelemetrySnapshot() const
     snap.blocksProcessed = blocksProcessed.load(std::memory_order_relaxed);
     snap.nonFiniteBlocks = nonFiniteBlocks.load(std::memory_order_relaxed);
     snap.emergencyMuted = emergencyMuted.load(std::memory_order_relaxed);
+    snap.softwareMonitoringEnabled = softwareMonitoringEnabled.load(std::memory_order_relaxed);
+    snap.inputGainLinear = targetInputGain.load(std::memory_order_relaxed);
     snap.outputGainLinear = targetOutputGain.load(std::memory_order_relaxed);
     return snap;
 }
@@ -184,14 +350,14 @@ void AudioEngine::audioDeviceAboutToStart(juce::AudioIODevice* device)
     const double sr = (device != nullptr && device->getCurrentSampleRate() > 0.0)
                           ? device->getCurrentSampleRate()
                           : 48000.0;
+    const int bs = (device != nullptr && device->getCurrentBufferSizeSamples() > 0)
+                       ? device->getCurrentBufferSizeSamples()
+                       : 256;
 
-    smoothedInputGain.reset(sr, 0.020);
-    smoothedOutputGain.reset(sr, 0.020);
-    smoothedMuteGain.reset(sr, 0.020);
+    if (pluginHost.isLoaded())
+        pluginHost.prepareForAudio(sr, bs);
 
-    smoothedInputGain.setCurrentAndTargetValue(targetInputGain.load(std::memory_order_relaxed));
-    smoothedOutputGain.setCurrentAndTargetValue(targetOutputGain.load(std::memory_order_relaxed));
-    smoothedMuteGain.setCurrentAndTargetValue(emergencyMuted.load(std::memory_order_relaxed) ? 0.0f : 1.0f);
+    prepareInternalBuffers(sr, bs);
 }
 
 void AudioEngine::audioDeviceStopped()
@@ -202,31 +368,38 @@ void AudioEngine::audioDeviceStopped()
     outPeak.store(0.0f, std::memory_order_relaxed);
 }
 
-void AudioEngine::audioDeviceIOCallbackWithContext(const float* const* inputChannelData,
-                                                   int numInputChannels,
-                                                   float* const* outputChannelData,
-                                                   int numOutputChannels,
-                                                   int numSamples,
-                                                   const juce::AudioIODeviceCallbackContext&)
+void AudioEngine::processSyntheticBlockForTest(const float* monoDiIn,
+                                               float* outLeft,
+                                               float* outRight,
+                                               int numSamples)
 {
-    juce::ScopedNoDenormals noDenormals;
+    // Snap smoothers for deterministic single-block unit assertions
+    smoothedInputGain.setCurrentAndTargetValue(targetInputGain.load(std::memory_order_relaxed));
+    smoothedOutputGain.setCurrentAndTargetValue(targetOutputGain.load(std::memory_order_relaxed));
+    const bool muted = emergencyMuted.load(std::memory_order_relaxed)
+                    || transitionMuted.load(std::memory_order_relaxed)
+                    || !softwareMonitoringEnabled.load(std::memory_order_relaxed);
+    smoothedMuteGain.setCurrentAndTargetValue(muted ? 0.0f : 1.0f);
 
-    // Clear all outputs first for absolute safety
-    for (int ch = 0; ch < numOutputChannels; ++ch)
-    {
-        if (outputChannelData[ch] != nullptr)
-            juce::FloatVectorOperations::clear(outputChannelData[ch], numSamples);
-    }
+    processAudioBlockInternal(monoDiIn, outLeft, outRight, numSamples);
+}
 
-    const float* diChannel = (numInputChannels > 0 && inputChannelData != nullptr) ? inputChannelData[0] : nullptr;
+void AudioEngine::processAudioBlockInternal(const float* diChannel,
+                                            float* outLeft,
+                                            float* outRight,
+                                            int numSamples) noexcept
+{
+    if (numSamples <= 0)
+        return;
 
     smoothedInputGain.setTargetValue(targetInputGain.load(std::memory_order_relaxed));
     smoothedOutputGain.setTargetValue(targetOutputGain.load(std::memory_order_relaxed));
-    const bool muted = emergencyMuted.load(std::memory_order_relaxed);
-    const bool monitorOn = softwareMonitoringEnabled.load(std::memory_order_relaxed);
-    smoothedMuteGain.setTargetValue((muted || !monitorOn) ? 0.0f : 1.0f);
+    const bool muted = emergencyMuted.load(std::memory_order_relaxed)
+                    || transitionMuted.load(std::memory_order_relaxed)
+                    || !softwareMonitoringEnabled.load(std::memory_order_relaxed);
+    smoothedMuteGain.setTargetValue(muted ? 0.0f : 1.0f);
 
-    // Measure DI input
+    // 1. Measure clean DI input
     if (diChannel != nullptr)
     {
         const auto diStats = math::measureBlockMetrics(diChannel, numSamples);
@@ -243,44 +416,90 @@ void AudioEngine::audioDeviceIOCallbackWithContext(const float* const* inputChan
         diPeak.store(0.0f, std::memory_order_relaxed);
     }
 
-    // Safe mono-DI -> stereo output routing with click-free gain & mute ramps
+    // 2. Populate pre-allocated working buffer with gained DI (zero allocations)
+    const int safeSamples = std::min(numSamples, pluginProcessBuffer.getNumSamples());
+    const int bufChannels = pluginProcessBuffer.getNumChannels();
+    for (int ch = 0; ch < bufChannels; ++ch)
+        pluginProcessBuffer.clear(ch, 0, safeSamples);
+
+    float* ch0 = pluginProcessBuffer.getWritePointer(0);
+    float* ch1 = (bufChannels > 1) ? pluginProcessBuffer.getWritePointer(1) : nullptr;
+    const bool duplicateInputToCh1 = (pluginHost.isLoaded() && pluginHost.getTotalNumInputChannels() > 1);
+
+    for (int i = 0; i < safeSamples; ++i)
+    {
+        const float inGain = smoothedInputGain.getNextValue();
+        float s = (diChannel != nullptr) ? (diChannel[i] * inGain) : 0.0f;
+        if (!std::isfinite(s))
+            s = 0.0f;
+        ch0[i] = s;
+        if (ch1 != nullptr)
+            ch1[i] = duplicateInputToCh1 ? s : s;
+    }
+
+    // 3. Process through hosted VST3 plugin when loaded and not bypassed
+    const bool runPlugin = pluginHost.isLoaded() && !pluginBypassed.load(std::memory_order_relaxed);
+    if (runPlugin)
+    {
+        pluginMidiBuffer.clear();
+        const int activeCh = std::min(bufChannels,
+                                      std::max({ 2,
+                                                 pluginHost.getTotalNumInputChannels(),
+                                                 pluginHost.getTotalNumOutputChannels() }));
+        juce::AudioBuffer<float> blockView(pluginProcessBuffer.getArrayOfWritePointers(),
+                                           activeCh,
+                                           safeSamples);
+        pluginHost.processBlock(blockView, pluginMidiBuffer);
+        pluginBlocksProcessed.fetch_add(1, std::memory_order_relaxed);
+    }
+
+    // 4. Output gain, emergency mute ramp, finite guard, hard safety ceiling, and stereo metering
+    const float* srcL = pluginProcessBuffer.getReadPointer(0);
+    const float* srcR = (bufChannels > 1 && (!runPlugin || pluginHost.getTotalNumOutputChannels() > 1))
+                            ? pluginProcessBuffer.getReadPointer(1)
+                            : srcL;
+
     double outSumSq = 0.0;
     float outPeakVal = 0.0f;
     bool outClip = false;
     bool blockFinite = true;
 
-    for (int i = 0; i < numSamples; ++i)
+    for (int i = 0; i < safeSamples; ++i)
     {
-        const float inGain = smoothedInputGain.getNextValue();
-        const float outGain = smoothedOutputGain.getNextValue();
-        const float muteGain = smoothedMuteGain.getNextValue();
+        const float scale = smoothedOutputGain.getNextValue() * smoothedMuteGain.getNextValue();
+        float l = srcL[i] * scale;
+        float r = srcR[i] * scale;
 
-        float sample = (diChannel != nullptr) ? (diChannel[i] * inGain) : 0.0f;
-        sample *= (outGain * muteGain);
-
-        if (!std::isfinite(sample))
+        if (!std::isfinite(l))
         {
-            sample = 0.0f;
+            l = 0.0f;
+            blockFinite = false;
+        }
+        if (!std::isfinite(r))
+        {
+            r = 0.0f;
             blockFinite = false;
         }
 
-        // Hard safety ceiling at +-1.0f to protect ears/monitors
-        sample = std::clamp(sample, -1.0f, 1.0f);
+        l = std::clamp(l, -1.0f, 1.0f);
+        r = std::clamp(r, -1.0f, 1.0f);
 
-        const float absOut = std::abs(sample);
-        if (absOut > outPeakVal)
-            outPeakVal = absOut;
-        if (absOut >= math::kClipThreshold)
+        const float absPeak = std::max(std::abs(l), std::abs(r));
+        if (absPeak > outPeakVal)
+            outPeakVal = absPeak;
+        if (absPeak >= math::kClipThreshold)
             outClip = true;
-        outSumSq += static_cast<double>(sample) * static_cast<double>(sample);
 
-        if (numOutputChannels > 0 && outputChannelData[0] != nullptr)
-            outputChannelData[0][i] = sample;
-        if (numOutputChannels > 1 && outputChannelData[1] != nullptr)
-            outputChannelData[1][i] = sample;
+        outSumSq += 0.5 * (static_cast<double>(l) * static_cast<double>(l)
+                         + static_cast<double>(r) * static_cast<double>(r));
+
+        if (outLeft != nullptr)
+            outLeft[i] = l;
+        if (outRight != nullptr)
+            outRight[i] = r;
     }
 
-    outRms.store(numSamples > 0 ? static_cast<float>(std::sqrt(outSumSq / static_cast<double>(numSamples))) : 0.0f,
+    outRms.store(safeSamples > 0 ? static_cast<float>(std::sqrt(outSumSq / static_cast<double>(safeSamples))) : 0.0f,
                  std::memory_order_relaxed);
     outPeak.store(outPeakVal, std::memory_order_relaxed);
     if (outClip)
@@ -289,5 +508,27 @@ void AudioEngine::audioDeviceIOCallbackWithContext(const float* const* inputChan
         nonFiniteBlocks.fetch_add(1, std::memory_order_relaxed);
 
     blocksProcessed.fetch_add(1, std::memory_order_relaxed);
+}
+
+void AudioEngine::audioDeviceIOCallbackWithContext(const float* const* inputChannelData,
+                                                   int numInputChannels,
+                                                   float* const* outputChannelData,
+                                                   int numOutputChannels,
+                                                   int numSamples,
+                                                   const juce::AudioIODeviceCallbackContext&)
+{
+    juce::ScopedNoDenormals noDenormals;
+
+    for (int ch = 0; ch < numOutputChannels; ++ch)
+    {
+        if (outputChannelData[ch] != nullptr)
+            juce::FloatVectorOperations::clear(outputChannelData[ch], numSamples);
+    }
+
+    const float* diChannel = (numInputChannels > 0 && inputChannelData != nullptr) ? inputChannelData[0] : nullptr;
+    float* outL = (numOutputChannels > 0 && outputChannelData != nullptr) ? outputChannelData[0] : nullptr;
+    float* outR = (numOutputChannels > 1 && outputChannelData != nullptr) ? outputChannelData[1] : nullptr;
+
+    processAudioBlockInternal(diChannel, outL, outR, numSamples);
 }
 } // namespace omnitube

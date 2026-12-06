@@ -1,16 +1,20 @@
 #pragma once
 
+#include "amplitube/Vst3PluginHost.h"
+
 #include <juce_audio_basics/juce_audio_basics.h>
 #include <juce_audio_devices/juce_audio_devices.h>
 
 #include <atomic>
 #include <cstdint>
+#include <memory>
 
 namespace omnitube
 {
 struct AudioTelemetrySnapshot
 {
     bool deviceOpen = false;
+    bool suspendedForStandalone = false;
     juce::String deviceName;
     juce::String audioApiName;
     double sampleRate = 0.0;
@@ -19,6 +23,13 @@ struct AudioTelemetrySnapshot
     int reportedOutputLatencySamples = 0;
     double cpuUsagePercent = 0.0;
     int xrunCount = 0;
+
+    bool pluginLoaded = false;
+    bool pluginBypassed = false;
+    juce::String pluginName;
+    juce::String pluginVersion;
+    int pluginLatencySamples = 0;
+    std::uint64_t pluginBlocksProcessed = 0;
 
     float diRms = 0.0f;
     float diPeak = 0.0f;
@@ -32,10 +43,12 @@ struct AudioTelemetrySnapshot
     std::uint64_t nonFiniteBlocks = 0;
 
     bool emergencyMuted = true;
+    bool softwareMonitoringEnabled = true;
+    float inputGainLinear = 1.0f;
     float outputGainLinear = 0.25f;
 };
 
-// Decoupled real-time audio engine (PROJECT_SPEC.md §6, §7).
+// Decoupled real-time audio engine hosting Vst3PluginHost (PROJECT_SPEC.md §6, §7, §8.3, §9.7).
 // Audio callback rules: NO disk I/O, NO network, NO heap allocations, NO blocking locks, NO UI calls.
 class AudioEngine final : private juce::AudioIODeviceCallback
 {
@@ -44,18 +57,38 @@ public:
     ~AudioEngine() override;
 
     // Initializes WASAPI (and ASIO when compiled in). Prefers Behringer UMC204HD when present.
-    // Always starts with emergencyMute = true for safe startup (§7, §32.1).
+    // Always starts with emergencyMuted = true for safe startup (§7, §32.1).
     [[nodiscard]] juce::String initialiseDefaultDevice();
     void shutdown();
 
     // Cleanly releases the audio device before launching AmpliTube Standalone (§8.1)
     void suspendForExternalApp();
     void resumeAfterExternalApp();
+    [[nodiscard]] bool isSuspendedForExternalApp() const noexcept { return suspendedForExternal; }
+
+    // Plugin host lifecycle (Message Thread only; safely pauses RT callback with fade-out/fade-in)
+    [[nodiscard]] bool loadVst3Plugin(const juce::PluginDescription& description, juce::String& outError);
+    [[nodiscard]] bool loadPluginInstanceForTest(std::unique_ptr<juce::AudioPluginInstance> testInstance,
+                                                 const juce::PluginDescription& description,
+                                                 double sampleRate,
+                                                 int maxBlockSize);
+    void unloadVst3Plugin();
+
+    [[nodiscard]] bool capturePluginState(juce::MemoryBlock& outState);
+    [[nodiscard]] bool restorePluginState(const juce::MemoryBlock& state, juce::String& outError);
+
+    [[nodiscard]] bool isPluginLoaded() const noexcept { return pluginHost.isLoaded(); }
+    [[nodiscard]] juce::AudioPluginInstance* getActivePluginInstance() noexcept { return pluginHost.getRawInstance(); }
+
+    void setPluginBypassed(bool bypassed) noexcept;
+    [[nodiscard]] bool isPluginBypassed() const noexcept;
 
     void setEmergencyMute(bool shouldMute) noexcept;
     [[nodiscard]] bool isEmergencyMuted() const noexcept;
 
     void setInputGainLinear(float gain) noexcept;
+    [[nodiscard]] float getInputGainLinear() const noexcept;
+
     void setOutputGainLinear(float gain) noexcept;
     [[nodiscard]] float getOutputGainLinear() const noexcept;
 
@@ -63,6 +96,12 @@ public:
     [[nodiscard]] bool isSoftwareMonitoringEnabled() const noexcept;
 
     void resetClipIndicators() noexcept;
+
+    // Deterministic offline test hook exercising the exact RT audio routing path without hardware
+    void processSyntheticBlockForTest(const float* monoDiIn,
+                                      float* outLeft,
+                                      float* outRight,
+                                      int numSamples);
 
     [[nodiscard]] AudioTelemetrySnapshot getTelemetrySnapshot() const;
     [[nodiscard]] juce::AudioDeviceManager& getDeviceManager() noexcept { return deviceManager; }
@@ -77,17 +116,36 @@ private:
     void audioDeviceAboutToStart(juce::AudioIODevice* device) override;
     void audioDeviceStopped() override;
 
+    void processAudioBlockInternal(const float* diChannel,
+                                   float* outLeft,
+                                   float* outRight,
+                                   int numSamples) noexcept;
+    void prepareInternalBuffers(double sampleRate, int blockSize);
+
+    template <typename Fn>
+    void withAudioCallbackPaused(Fn&& fn);
+
     juce::AudioDeviceManager deviceManager;
+    Vst3PluginHost pluginHost;
+
+    // Pre-allocated RT buffers (resized ONLY outside the audio callback)
+    juce::AudioBuffer<float> pluginProcessBuffer;
+    juce::MidiBuffer pluginMidiBuffer;
+
+    double currentSampleRate = 48000.0;
+    int currentBlockSize = 256;
     bool callbackRegistered = false;
     bool suspendedForExternal = false;
 
     // Real-time parameters (written on Message Thread, read on Audio Thread)
     std::atomic<bool> emergencyMuted { true };
-    std::atomic<bool> softwareMonitoringEnabled { false };
+    std::atomic<bool> transitionMuted { false };
+    std::atomic<bool> softwareMonitoringEnabled { true };
+    std::atomic<bool> pluginBypassed { false };
     std::atomic<float> targetInputGain { 1.0f };
     std::atomic<float> targetOutputGain { 0.25f }; // Prudent -12 dBFS initial level
 
-    // Audio-thread-only smoothers (prepared in audioDeviceAboutToStart, no allocations in callback)
+    // Audio-thread-only smoothers (prepared outside callback, zero allocations in RT path)
     juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> smoothedInputGain;
     juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> smoothedOutputGain;
     juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> smoothedMuteGain;
@@ -102,6 +160,7 @@ private:
     std::atomic<bool> outClipped { false };
 
     std::atomic<std::uint64_t> blocksProcessed { 0 };
+    std::atomic<std::uint64_t> pluginBlocksProcessed { 0 };
     std::atomic<std::uint64_t> nonFiniteBlocks { 0 };
 };
 } // namespace omnitube

@@ -34,12 +34,14 @@ public:
         mainWindow = std::make_unique<ui::MainWindow>(
             getApplicationName(),
             *audioEngine,
+            *recoveryJournal,
             startupDecision,
             ampliTubeInfo);
     }
 
     void shutdown() override
     {
+        // Strict lifecycle: destroy MainWindow (which closes PluginEditorWindow) BEFORE shutting down AudioEngine
         mainWindow.reset();
 
         if (audioEngine != nullptr)

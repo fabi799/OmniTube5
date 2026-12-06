@@ -34,8 +34,11 @@ Los directorios `build/` y `dist/` (`dist/development/`, `dist/stable/`) se crea
   - `AppPaths`: resolución oficial mediante `SHGetKnownFolderPath` (`FOLDERID_LocalAppData` para datos propios de OmniTube y `FOLDERID_Documents` para localización solo lectura de presets de AmpliTube, contemplando OneDrive y Unicode).
   - `RecoveryJournal`: máquina de estados persistente (§32.1) para recuperación segura ante fallos de plugins VST3 y cierres abruptos.
   - `AmpliTubeLocator`: detección de instalación standalone, bundle VST3 y enumeración estrictamente en solo lectura de presets locales (detectando atributos cloud-only de OneDrive sin forzar descarga ni modificar archivos).
-  - `AudioEngine`: gestión de `juce::AudioDeviceManager`, selección preferente de Behringer UMC204HD, WASAPI compartido/exclusivo y ASIO opcional, arranque silenciado, rampas de ganancia sin clics, telemetría atómica lock-free y suspensión limpia para modo Standalone.
-- **`OmniTube5` (`src/ui/`, `src/main.cpp`)**: aplicación de escritorio nativa JUCE 9 que consulta telemetría real del motor mediante temporizador en el hilo de mensajes y muestra únicamente funciones operativas.
+  - `Vst3PluginHost`: descubrimiento in-process y en subproceso aislado (`scanVst3InSubprocess`), instanciación VST3, configuración de buses mono->estéreo, `processBlock`, captura/restauración de estado opaco y soporte de doble de prueba determinista para CTest.
+  - `StandaloneLauncher`: detección solo lectura del proceso `AmpliTube 5.exe` (`CreateToolhelp32Snapshot`, sin forzar cierres), lanzamiento limpio y apertura de carpetas en Explorer.
+  - `AudioEngine`: gestión de `juce::AudioDeviceManager`, propiedad del `Vst3PluginHost`, buffers RT preasignados, mutaciones seguras mediante pausa controlada del callback con rampas de silencio (`withAudioCallbackPaused`), cero bloqueos ni asignaciones en el callback de audio, telemetría atómica lock-free y suspensión limpia para modo Standalone.
+- **`OmniTube5` (`src/ui/`, `src/main.cpp`)**: aplicación de escritorio nativa JUCE 9 con ventana redimensionable para el editor nativo VST3 (`PluginEditorWindow`, destruida siempre antes de descargar el plugin o cerrar la app), controles de Rig, Modo Seguro interactivo (§32.1) y traspaso a Standalone.
+- **`OmniTube5ScanWorker` (`src/amplitube/scan_worker_main.cpp`)**: ejecutable auxiliar de escaneo VST3 en proceso separado, empaquetado junto a `OmniTube5.exe`.
 - **`OmniTube5Tests` (`tests/`)**: ejecutable de consola registrado en CTest que ejecuta pruebas deterministas sin requerir hardware físico ni AmpliTube licenciado.
 
 ## 3. Arquitectura de hilos y reglas del hilo de audio

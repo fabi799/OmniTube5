@@ -16,16 +16,33 @@ public:
     Vst3PluginHost();
     ~Vst3PluginHost();
 
-    // Scans a single .vst3 bundle path (read-only) and populates discovered descriptions
+    // Scans a single .vst3 bundle path in-process (read-only) and populates discovered descriptions
     [[nodiscard]] bool scanVst3File(const juce::File& vst3Path,
                                     std::vector<juce::PluginDescription>& outDescriptions,
                                     juce::String& outError);
+
+    // Scans a single .vst3 bundle path in an isolated subprocess (OmniTube5ScanWorker.exe)
+    // so crashes/hangs during discovery never take down the host application (§8.2, §32.1).
+    [[nodiscard]] static bool scanVst3InSubprocess(const juce::File& workerExe,
+                                                   const juce::File& vst3Path,
+                                                   std::vector<juce::PluginDescription>& outDescriptions,
+                                                   juce::String& outError,
+                                                   int timeoutMs = 15000);
 
     // Instantiates, configures mono-in/stereo-out (or stereo-in/stereo-out) buses, and calls prepareToPlay
     [[nodiscard]] bool loadPlugin(const juce::PluginDescription& description,
                                   double sampleRate,
                                   int maxBlockSize,
                                   juce::String& outError);
+
+    // Injects an in-memory synthetic AudioPluginInstance for deterministic unit testing (CTest)
+    [[nodiscard]] bool loadPluginInstanceForTest(std::unique_ptr<juce::AudioPluginInstance> testInstance,
+                                                 const juce::PluginDescription& description,
+                                                 double sampleRate,
+                                                 int maxBlockSize);
+
+    // Re-prepares an already-loaded plugin when sample rate or block size changes (Message Thread only)
+    [[nodiscard]] bool prepareForAudio(double sampleRate, int maxBlockSize);
 
     void unloadPlugin();
 

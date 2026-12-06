@@ -32,6 +32,10 @@ if (Test-Path $stageDir) { Remove-Item -Recurse -Force $stageDir }
 New-Item -ItemType Directory -Force -Path $stageDir | Out-Null
 
 Copy-Item -Force $sourceExe (Join-Path $stageDir "OmniTube5.exe")
+$sourceWorker = Join-Path (Split-Path -Parent $sourceExe) "OmniTube5ScanWorker.exe"
+if (Test-Path $sourceWorker) {
+    Copy-Item -Force $sourceWorker (Join-Path $stageDir "OmniTube5ScanWorker.exe")
+}
 foreach ($doc in @("README.md", "CHANGELOG.md", "THIRD_PARTY_LICENSES.md", "KNOWN_ISSUES.md", "VERSION")) {
     $docPath = Join-Path $repoRoot $doc
     if (Test-Path $docPath) {

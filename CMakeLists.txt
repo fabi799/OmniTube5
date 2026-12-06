@@ -63,6 +63,8 @@ add_library(omnitube_core STATIC
     src/core/RecoveryJournal.cpp
     src/amplitube/AmpliTubeLocator.h
     src/amplitube/AmpliTubeLocator.cpp
+    src/amplitube/StandaloneLauncher.h
+    src/amplitube/StandaloneLauncher.cpp
     src/amplitube/Vst3PluginHost.h
     src/amplitube/Vst3PluginHost.cpp
     src/audio/AudioEngine.h
@@ -125,6 +127,8 @@ add_executable(OmniTube5 WIN32
     src/ui/MainComponent.cpp
     src/ui/MainWindow.h
     src/ui/MainWindow.cpp
+    src/ui/PluginEditorWindow.h
+    src/ui/PluginEditorWindow.cpp
     "${CMAKE_CURRENT_BINARY_DIR}/generated/OmniTube5.rc"
 )
 
@@ -140,6 +144,26 @@ target_link_libraries(OmniTube5
         juce::juce_gui_extra
         juce::juce_audio_utils
 )
+
+# ---------------------------------------------------------------------------
+# OmniTube5ScanWorker — Isolated out-of-process VST3 plugin scanner (§8.2)
+# ---------------------------------------------------------------------------
+add_executable(OmniTube5ScanWorker
+    src/amplitube/scan_worker_main.cpp
+)
+
+target_compile_definitions(OmniTube5ScanWorker
+    PRIVATE
+        JUCE_STANDALONE_APPLICATION=0
+)
+
+target_link_libraries(OmniTube5ScanWorker
+    PRIVATE
+        omnitube_core
+        juce::juce_gui_basics
+)
+
+add_dependencies(OmniTube5 OmniTube5ScanWorker)
 
 # ---------------------------------------------------------------------------
 # OmniTube5Tests — Automated deterministic unit tests (CTest)
@@ -161,6 +185,8 @@ if(OMNITUBE_BUILD_TESTS)
         PRIVATE
             omnitube_core
     )
+
+    add_dependencies(OmniTube5Tests OmniTube5ScanWorker)
 
     add_test(NAME OmniTube5CoreTests COMMAND OmniTube5Tests)
 
