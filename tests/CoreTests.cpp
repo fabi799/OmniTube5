@@ -823,6 +823,229 @@ public:
     }
 };
 
+class GuitarInputChannelIsolationTests final : public juce::UnitTest
+{
+public:
+    GuitarInputChannelIsolationTests() : juce::UnitTest("Guitar Input Channel Isolation", "OmniTube") {}
+
+    void runTest() override
+    {
+        beginTest("computeActiveCallbackSlot maps hardware channel indices to active callback slots");
+        {
+            juce::BigInteger stereoActive;
+            stereoActive.setBit(0);
+            stereoActive.setBit(1);
+            expectEquals(AudioEngine::computeActiveCallbackSlot(stereoActive, 0), 0);
+            expectEquals(AudioEngine::computeActiveCallbackSlot(stereoActive, 1), 1);
+            expectEquals(AudioEngine::computeActiveCallbackSlot(stereoActive, 2), -1);
+
+            juce::BigInteger ch1OnlyActive;
+            ch1OnlyActive.setBit(1);
+            expectEquals(AudioEngine::computeActiveCallbackSlot(ch1OnlyActive, 0), -1);
+            expectEquals(AudioEngine::computeActiveCallbackSlot(ch1OnlyActive, 1), 0);
+
+            juce::BigInteger sparseActive;
+            sparseActive.setBit(1);
+            sparseActive.setBit(3);
+            expectEquals(AudioEngine::computeActiveCallbackSlot(sparseActive, 1), 0);
+            expectEquals(AudioEngine::computeActiveCallbackSlot(sparseActive, 3), 1);
+            expectEquals(AudioEngine::computeActiveCallbackSlot(sparseActive, 2), -1);
+        }
+
+        beginTest("Mic on IN 1 (1000 Hz) does NOT bleed into OmniTune when Guitar is isolated on IN 2 (E2 82.41 Hz)");
+        {
+            constexpr double sr = 48000.0;
+            constexpr int totalSamples = 12288;
+            constexpr int blockSize = 256;
+
+            std::vector<float> micCh0(static_cast<size_t>(totalSamples));
+            std::vector<float> guitarCh1(static_cast<size_t>(totalSamples));
+            for (int i = 0; i < totalSamples; ++i)
+            {
+                const double t = static_cast<double>(i) / sr;
+                micCh0[static_cast<size_t>(i)] = 0.85f * static_cast<float>(std::sin(2.0 * juce::MathConstants<double>::pi * 1000.0 * t));
+                guitarCh1[static_cast<size_t>(i)] = 0.35f * static_cast<float>(std::sin(2.0 * juce::MathConstants<double>::pi * 82.406889 * t));
+            }
+
+            AudioEngine engine;
+            engine.setEmergencyMute(false);
+            engine.setOutputGainLinear(0.5f);
+            engine.setGuitarInputChannel(1); // Isolate IN 2 (guitar)
+
+            std::vector<float> outL(blockSize, 0.0f);
+            std::vector<float> outR(blockSize, 0.0f);
+
+            for (int offset = 0; offset + blockSize <= totalSamples; offset += blockSize)
+            {
+                const float* inputs[2] = { micCh0.data() + offset, guitarCh1.data() + offset };
+                engine.processMultiChannelSyntheticBlockForTest(inputs, 2, outL.data(), outR.data(), blockSize);
+            }
+
+            tuner::OmniTuneEngine tunerEngine;
+            tunerEngine.prepare(sr);
+            const auto reading = tunerEngine.pollFromAudioEngine(engine, 1.0 / 30.0);
+            expect(reading.hasPitch);
+            expectEquals(reading.fullNoteName, juce::String("E2"));
+            expect(std::abs(math::frequencyToCents(reading.measuredHz, 82.406889)) <= 1.0);
+        }
+
+        beginTest("AppSettings persists guitarInputChannelIndex across save/load");
+        {
+            const auto tempRoot = juce::File::getSpecialLocation(juce::File::tempDirectory)
+                                      .getChildFile("OmniTube5_GuitarInputSettingsTest_" + juce::Uuid().toString());
+            AppPaths paths(tempRoot);
+            expect(paths.ensureUserDirectoriesExist());
+
+            AppSettings store(paths);
+            AppSettingsData data;
+            data.guitarInputChannelIndex = 1;
+            data.defaultGuitarName = "Stratocaster HSS";
+            expect(store.save(data));
+
+            const auto reloaded = store.load();
+            expectEquals(reloaded.guitarInputChannelIndex, 1);
+            expectEquals(reloaded.defaultGuitarName, juce::String("Stratocaster HSS"));
+
+            tempRoot.deleteRecursively();
+        }
+    }
+};
+
+class MetronomeEngineTests final : public juce::UnitTest
+{
+public:
+    MetronomeEngineTests() : juce::UnitTest("Metronome Engine Sample-Clock & Isolation", "OmniTube") {}
+
+    void runTest() override
+    {
+        beginTest("120 BPM @ 48 kHz produces exact 24000-sample beat spacing over 16 beats with zero drift");
+        {
+            practice::MetronomeEngine metro;
+            metro.prepare(48000.0);
+            metro.setBpm(120.0);
+            metro.setTimeSignature(4, 4);
+            metro.setSubdivision(1);
+            metro.setAccentFirstBeat(true);
+            metro.setCountInBars(0);
+            metro.setVolumeLinear(0.8f);
+            metro.setRunning(true);
+
+            constexpr int blockSize = 256;
+            constexpr int totalSamples = 16 * 24000;
+            std::vector<float> fullOut(static_cast<size_t>(totalSamples), 0.0f);
+            std::vector<float> bufL(blockSize, 0.0f);
+            std::vector<float> bufR(blockSize, 0.0f);
+
+            for (int offset = 0; offset + blockSize <= totalSamples; offset += blockSize)
+            {
+                std::fill(bufL.begin(), bufL.end(), 0.0f);
+                std::fill(bufR.begin(), bufR.end(), 0.0f);
+                metro.renderBlockAdd(bufL.data(), bufR.data(), blockSize);
+                for (int i = 0; i < blockSize; ++i)
+                    fullOut[static_cast<size_t>(offset + i)] = bufL[static_cast<size_t>(i)];
+            }
+
+            // Detect click onsets (sample crossing > 0.02 after at least 5000 samples of silence)
+            std::vector<int> onsets;
+            std::vector<float> beatPeaks;
+            int lastOnset = -10000;
+            for (int i = 0; i < totalSamples; ++i)
+            {
+                if (std::abs(fullOut[static_cast<size_t>(i)]) > 0.02f && (i - lastOnset) > 5000)
+                {
+                    onsets.push_back(i);
+                    lastOnset = i;
+                    float peak = 0.0f;
+                    const int endIdx = std::min(totalSamples, i + 1000);
+                    for (int k = i; k < endIdx; ++k)
+                        peak = std::max(peak, std::abs(fullOut[static_cast<size_t>(k)]));
+                    beatPeaks.push_back(peak);
+                }
+            }
+
+            expectEquals(static_cast<int>(onsets.size()), 16);
+            for (size_t b = 1; b < onsets.size(); ++b)
+            {
+                const int interval = onsets[b] - onsets[b - 1];
+                expect(std::abs(interval - 24000) <= 2);
+            }
+
+            // Beat 0 (accented) must have higher peak than beat 1 (normal)
+            expect(beatPeaks.size() >= 2);
+            expect(beatPeaks[0] > beatPeaks[1]);
+        }
+
+        beginTest("Subdivision 2 with 60% swing produces unequal intervals and Tap Tempo updates BPM");
+        {
+            practice::MetronomeEngine metro;
+            metro.prepare(48000.0);
+            metro.setBpm(120.0);
+            metro.setSubdivision(2);
+            metro.setSwingPercent(60.0);
+            metro.setVolumeLinear(0.8f);
+            metro.setRunning(true);
+
+            constexpr int totalSamples = 48000;
+            std::vector<float> outL(totalSamples, 0.0f);
+            std::vector<float> outR(totalSamples, 0.0f);
+            metro.renderBlockAdd(outL.data(), outR.data(), totalSamples);
+
+            std::vector<int> onsets;
+            int lastOnset = -5000;
+            for (int i = 0; i < totalSamples; ++i)
+            {
+                if (std::abs(outL[static_cast<size_t>(i)]) > 0.02f && (i - lastOnset) > 3000)
+                {
+                    onsets.push_back(i);
+                    lastOnset = i;
+                }
+            }
+            expect(onsets.size() >= 3);
+            const int firstHalf = onsets[1] - onsets[0];
+            const int secondHalf = onsets[2] - onsets[1];
+            expect(firstHalf > secondHalf + 2000);
+
+            // Tap Tempo: 0.5 s intervals = 120 BPM
+            (void) metro.registerTapTempo(10.0);
+            (void) metro.registerTapTempo(10.5);
+            (void) metro.registerTapTempo(11.0);
+            const double tappedBpm = metro.registerTapTempo(11.5);
+            expectWithinAbsoluteError(tappedBpm, 120.0, 0.5);
+        }
+
+        beginTest("Metronome click mixes post-VST3 and NEVER bleeds into AudioEngine DI ring buffer");
+        {
+            AudioEngine engine;
+            engine.setEmergencyMute(false);
+            engine.setOutputGainLinear(0.5f);
+            engine.getMetronome().setBpm(120.0);
+            engine.getMetronome().setVolumeLinear(0.9f);
+            engine.getMetronome().setRunning(true);
+
+            std::vector<float> silentDi(256, 0.0f);
+            std::vector<float> outL(256, 0.0f);
+            std::vector<float> outR(256, 0.0f);
+
+            float maxClickOut = 0.0f;
+            for (int b = 0; b < 32; ++b)
+            {
+                engine.processSyntheticBlockForTest(silentDi.data(), outL.data(), outR.data(), 256);
+                for (int i = 0; i < 256; ++i)
+                    maxClickOut = std::max(maxClickOut, std::abs(outL[static_cast<size_t>(i)]));
+            }
+            expect(maxClickOut > 0.10f);
+
+            std::vector<float> diReadback(4096, 1.0f);
+            double readSr = 0.0;
+            expect(engine.copyRecentDiSamples(diReadback.data(), 4096, readSr));
+            float maxDiBleed = 0.0f;
+            for (float s : diReadback)
+                maxDiBleed = std::max(maxDiBleed, std::abs(s));
+            expectWithinAbsoluteError(maxDiBleed, 0.0f, 1.0e-7f);
+        }
+    }
+};
+
 static AudioMathTests gAudioMathTests;
 static RecoveryJournalTests gRecoveryJournalTests;
 static AmpliTubeLocatorTests gAmpliTubeLocatorTests;
@@ -832,4 +1055,6 @@ static SceneManagerTests gSceneManagerTests;
 static PresetBackupTests gPresetBackupTests;
 static AppSettingsTests gAppSettingsTests;
 static OmniTuneQuantitativeTests gOmniTuneQuantitativeTests;
+static GuitarInputChannelIsolationTests gGuitarInputChannelIsolationTests;
+static MetronomeEngineTests gMetronomeEngineTests;
 } // namespace omnitube::tests

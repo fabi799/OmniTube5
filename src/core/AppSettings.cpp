@@ -38,6 +38,8 @@ AppSettingsData AppSettings::load() const
     data.customPresetsDir = obj->getProperty("customPresetsDir").toString();
     data.lastUsedSceneId = obj->getProperty("lastUsedSceneId").toString();
     data.autoLoadLastSceneOnStartup = static_cast<bool>(obj->getProperty("autoLoadLastSceneOnStartup"));
+    if (obj->hasProperty("guitarInputChannelIndex"))
+        data.guitarInputChannelIndex = std::max(0, static_cast<int>(obj->getProperty("guitarInputChannelIndex")));
 
     const auto guitar = obj->getProperty("defaultGuitarName").toString();
     if (guitar.isNotEmpty())
@@ -58,6 +60,7 @@ bool AppSettings::save(const AppSettingsData& data) const
     obj->setProperty("customPresetsDir", data.customPresetsDir);
     obj->setProperty("lastUsedSceneId", data.lastUsedSceneId);
     obj->setProperty("autoLoadLastSceneOnStartup", data.autoLoadLastSceneOnStartup);
+    obj->setProperty("guitarInputChannelIndex", std::max(0, data.guitarInputChannelIndex));
     obj->setProperty("defaultGuitarName", data.defaultGuitarName);
 
     return RecoveryJournal::writeAtomicTextFile(getSettingsFile(), juce::JSON::toString(juce::var(obj.release()), false));

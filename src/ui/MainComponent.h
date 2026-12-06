@@ -7,10 +7,12 @@
 #include "core/RecoveryJournal.h"
 #include "scenes/SceneManager.h"
 #include "tuner/OmniTuneEngine.h"
+#include "ui/DashboardComponent.h"
 #include "ui/MySoundsComponent.h"
 #include "ui/OmniLookAndFeel.h"
 #include "ui/OmniTuneComponent.h"
 #include "ui/PluginEditorWindow.h"
+#include "ui/SettingsComponent.h"
 
 #include <juce_audio_utils/juce_audio_utils.h>
 #include <juce_gui_basics/juce_gui_basics.h>
@@ -51,6 +53,8 @@ private:
     void handleRestoreLastValidated();
     void handleLaunchStandalone();
     void handleReclaimAudio();
+    void handleGuitarInputChannelSelected(int hwChannelIndex);
+    void refreshGuitarInputSelector();
 
     [[nodiscard]] juce::File findScanWorkerExecutable() const;
 
@@ -83,17 +87,22 @@ private:
     juce::TextButton emergencyMuteButton;
     juce::TextButton audioSettingsButton;
     juce::TextButton resetClipButton;
+    juce::Label guitarInputLabel;
+    juce::ComboBox guitarInputBox;
+    juce::StringArray lastInputChannelNames;
     juce::Label diMeterLabel;
     juce::Label outMeterLabel;
     juce::Label compactTunerLabel;
     juce::ToggleButton monitorToggle;
 
-    // Real operational tabs only: Rig / AmpliTube, Mis sonidos, OmniTune (§19)
+    // Real operational tabs only: Inicio, Rig / AmpliTube, Mis sonidos, OmniTune, Ajustes (§19)
     juce::TabbedComponent tabs { juce::TabbedButtonBar::TabsAtTop };
+    DashboardComponent dashboardComponent;
     juce::Component rigTabContent;
     MySoundsComponent mySoundsComponent;
     tuner::OmniTuneEngine omniTuneEngine;
     OmniTuneComponent omniTuneComponent;
+    SettingsComponent settingsComponent;
 
     // Tab 1 (Rig / AmpliTube) controls
     juce::Label inputGainLabel;

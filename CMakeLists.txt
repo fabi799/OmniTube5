@@ -77,6 +77,8 @@ add_library(omnitube_core STATIC
     src/tuner/TuningDefinitions.cpp
     src/tuner/OmniTuneEngine.h
     src/tuner/OmniTuneEngine.cpp
+    src/practice/MetronomeEngine.h
+    src/practice/MetronomeEngine.cpp
     src/audio/AudioEngine.h
     src/audio/AudioEngine.cpp
     third_party/pitch-detector-tuner/PitchDetector.h
@@ -141,6 +143,8 @@ add_executable(OmniTube5 WIN32
     src/main.cpp
     src/ui/OmniLookAndFeel.h
     src/ui/OmniLookAndFeel.cpp
+    src/ui/DashboardComponent.h
+    src/ui/DashboardComponent.cpp
     src/ui/MainComponent.h
     src/ui/MainComponent.cpp
     src/ui/MainWindow.h
@@ -151,6 +155,8 @@ add_executable(OmniTube5 WIN32
     src/ui/OmniTuneComponent.cpp
     src/ui/PluginEditorWindow.h
     src/ui/PluginEditorWindow.cpp
+    src/ui/SettingsComponent.h
+    src/ui/SettingsComponent.cpp
     "${CMAKE_CURRENT_BINARY_DIR}/generated/OmniTube5.rc"
 )
 

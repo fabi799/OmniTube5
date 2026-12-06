@@ -48,8 +48,12 @@ Los directorios `build/` y `dist/` (`dist/development/`, `dist/stable/`) se crea
 
 ```text
 [Hilo de Audio (Real-Time)]
-  Entrada DI (mono) -> Medición DI (lock-free) -> [Futuro: RingBuffer Afinador / VST3]
-  -> Ganancia suavizada + Mute de emergencia -> Comprobación finita -> Salida estéreo
+  Selección estricta de 1 canal físico de guitarra (computeActiveCallbackSlot -> aísla micrófonos)
+  -> Captura DI limpio en RingBuffer lock-free (65536 muestras -> OmniTuneEngine fuera del hilo RT)
+  -> Medición DI (lock-free) -> Ganancia DI suavizada -> Vst3PluginHost (AmpliTube 5 VST3)
+  -> Ganancia salida + Mute de emergencia / Tuner Mute + Tono de referencia seguro
+  -> Mezcla aditiva de MetronomeEngine (reloj de muestras, post-VST3, fuera del DI)
+  -> Comprobación finita y techo [-1, +1] -> Salida estéreo
   * PROHIBIDO: disco, red, mutex bloqueantes, asignaciones dinámicas, llamadas UI.
 
 [Hilo de Mensajes / UI]

@@ -14,6 +14,7 @@ struct AppSettingsData
     juce::String customPresetsDir;
     juce::String lastUsedSceneId;
     bool autoLoadLastSceneOnStartup = false;
+    int guitarInputChannelIndex = 0;
     juce::String defaultGuitarName { "Squier Affinity Stratocaster HSS" };
 };
 

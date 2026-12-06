@@ -39,8 +39,10 @@ MainComponent::MainComponent(const AppPaths& paths,
       startupDecision(startup),
       ampliTubeStatus(ampliTubeInfo),
       safeModeBannerVisible(startup.blockPluginAutoLoad),
+      dashboardComponent(engine),
       mySoundsComponent(paths, scenes, ampliTubeInfo.presetsDirectory),
-      omniTuneComponent(engine, omniTuneEngine)
+      omniTuneComponent(engine, omniTuneEngine),
+      settingsComponent(paths, ampliTubeInfo)
 {
     setLookAndFeel(&lookAndFeel);
 
@@ -103,6 +105,22 @@ MainComponent::MainComponent(const AppPaths& paths,
     resetClipButton.onClick = [this] { audioEngine.resetClipIndicators(); };
     addAndMakeVisible(resetClipButton);
 
+    guitarInputLabel.setText("Entrada Guitarra:", juce::dontSendNotification);
+    guitarInputLabel.setFont(juce::FontOptions(12.5f, juce::Font::bold));
+    guitarInputLabel.setColour(juce::Label::textColourId, colors::kAmber);
+    guitarInputLabel.setJustificationType(juce::Justification::centredRight);
+    addAndMakeVisible(guitarInputLabel);
+
+    guitarInputBox.setTooltip(
+        juce::String::fromUTF8("Selecciona únicamente el canal de tu guitarra para evitar que el micrófono entre al afinador o a AmpliTube."));
+    guitarInputBox.onChange = [this]
+    {
+        const int idx = guitarInputBox.getSelectedId() - 1;
+        if (idx >= 0)
+            handleGuitarInputChannelSelected(idx);
+    };
+    addAndMakeVisible(guitarInputBox);
+
     diMeterLabel.setFont(juce::FontOptions(13.0f));
     addAndMakeVisible(diMeterLabel);
 
@@ -116,7 +134,7 @@ MainComponent::MainComponent(const AppPaths& paths,
     addAndMakeVisible(compactTunerLabel);
 
     monitorToggle.setButtonText(
-        juce::String::fromUTF8("Monitorización software (UMC204HD: pon MIX en PB)"));
+        juce::String::fromUTF8("Monitorización SW (MIX en PB)"));
     monitorToggle.setToggleState(audioEngine.isSoftwareMonitoringEnabled(), juce::dontSendNotification);
     monitorToggle.onClick = [this]
     {
@@ -277,10 +295,35 @@ MainComponent::MainComponent(const AppPaths& paths,
     ampliTubeStatusLabel.setColour(juce::Label::textColourId, colors::kTextSecondary);
     rigTabContent.addAndMakeVisible(ampliTubeStatusLabel);
 
+    // Wire DashboardComponent callbacks
+    dashboardComponent.onOpenAudioSettingsRequested = [this] { openAudioSettingsDialog(); };
+    dashboardComponent.onOpenRigTabRequested = [this] { tabs.setCurrentTabIndex(1); };
+    dashboardComponent.onOpenMySoundsTabRequested = [this] { tabs.setCurrentTabIndex(2); };
+    dashboardComponent.onOpenTunerTabRequested = [this] { tabs.setCurrentTabIndex(3); };
+    dashboardComponent.onOpenPluginEditorRequested = [this] { handleOpenPluginEditor(); };
+
+    // Wire SettingsComponent callbacks
+    settingsComponent.onGuitarInputChannelSelected = [this](int idx)
+    {
+        handleGuitarInputChannelSelected(idx);
+    };
+    settingsComponent.onOpenAudioSettingsRequested = [this] { openAudioSettingsDialog(); };
+    settingsComponent.onGuitarNameChanged = [this](const juce::String& name)
+    {
+        settingsData.defaultGuitarName = name;
+        (void) appSettings.save(settingsData);
+    };
+    settingsComponent.onAutoRestoreChanged = [this](bool enabled)
+    {
+        settingsData.autoLoadLastSceneOnStartup = enabled;
+        autoRestoreLastSceneToggle.setToggleState(enabled, juce::dontSendNotification);
+        (void) appSettings.save(settingsData);
+    };
+
     // Wire MySoundsComponent callbacks
     mySoundsComponent.onLoadSceneRequested = [this](const juce::String& sceneId)
     {
-        tabs.setCurrentTabIndex(0);
+        tabs.setCurrentTabIndex(1);
         handleLoadSceneById(sceneId);
     };
     mySoundsComponent.onPresetsFolderChanged = [this](const juce::File& newDir)
@@ -298,14 +341,17 @@ MainComponent::MainComponent(const AppPaths& paths,
 
     // Add real operational tabs only (§19)
     tabs.setTabBarDepth(30);
+    tabs.addTab("Inicio", colors::kBackground, &dashboardComponent, false);
     tabs.addTab("Rig / AmpliTube", colors::kBackground, &rigTabContent, false);
     tabs.addTab("Mis sonidos", colors::kBackground, &mySoundsComponent, false);
     tabs.addTab("OmniTune", colors::kBackground, &omniTuneComponent, false);
+    tabs.addTab("Ajustes", colors::kBackground, &settingsComponent, false);
     addAndMakeVisible(tabs);
 
+    refreshGuitarInputSelector();
     updateMuteVisualState();
     updateControlStates();
-    setSize(1020, 740);
+    setSize(1080, 760);
     startTimerHz(30);
 
     // Optional clean-boot last scene restore (blocked automatically in Safe Mode — §9.6, §32.1)
@@ -699,9 +745,48 @@ void MainComponent::openAudioSettingsDialog()
     options.launchAsync();
 }
 
+void MainComponent::handleGuitarInputChannelSelected(int hwChannelIndex)
+{
+    audioEngine.setGuitarInputChannel(hwChannelIndex);
+    const int applied = audioEngine.getGuitarInputChannel();
+    if (settingsData.guitarInputChannelIndex != applied)
+    {
+        settingsData.guitarInputChannelIndex = applied;
+        (void) appSettings.save(settingsData);
+    }
+    refreshGuitarInputSelector();
+}
+
+void MainComponent::refreshGuitarInputSelector()
+{
+    const auto names = audioEngine.getAvailableInputChannelNames();
+    if (names != lastInputChannelNames || guitarInputBox.getNumItems() == 0)
+    {
+        lastInputChannelNames = names;
+        guitarInputBox.clear(juce::dontSendNotification);
+        if (names.isEmpty())
+        {
+            guitarInputBox.addItem("IN 1 (Canal 1)", 1);
+            guitarInputBox.addItem("IN 2 (Canal 2)", 2);
+        }
+        else
+        {
+            for (int i = 0; i < names.size(); ++i)
+                guitarInputBox.addItem("IN " + juce::String(i + 1) + ": " + names[i], i + 1);
+        }
+    }
+
+    const int desiredId = std::clamp(audioEngine.getGuitarInputChannel() + 1,
+                                     1,
+                                     std::max(1, guitarInputBox.getNumItems()));
+    if (guitarInputBox.getSelectedId() != desiredId)
+        guitarInputBox.setSelectedId(desiredId, juce::dontSendNotification);
+}
+
 void MainComponent::timerCallback()
 {
     latestTelemetry = audioEngine.getTelemetrySnapshot();
+    refreshGuitarInputSelector();
     updateMuteVisualState();
 
     // Stabilization validation gate outside the audio callback (§32.1)
@@ -820,6 +905,16 @@ void MainComponent::timerCallback()
         compactTunerLabel.setColour(juce::Label::textColourId, colors::kTextSecondary);
     }
 
+    // Update Dashboard & Settings tabs with live real data
+    dashboardComponent.updateLiveState(latestTelemetry,
+                                       tunerReading,
+                                       activeSceneName,
+                                       settingsData.defaultGuitarName);
+    settingsComponent.syncFromState(settingsData,
+                                    audioEngine.getAvailableInputChannelNames(),
+                                    audioEngine.getGuitarInputChannel(),
+                                    latestTelemetry);
+
     updateControlStates();
     repaint();
 }
@@ -919,12 +1014,16 @@ void MainComponent::resized()
 
     // Persistent Master Safety Bar
     auto masterRow = bounds.removeFromTop(34);
-    emergencyMuteButton.setBounds(masterRow.removeFromLeft(240));
+    emergencyMuteButton.setBounds(masterRow.removeFromLeft(225));
     masterRow.removeFromLeft(8);
-    audioSettingsButton.setBounds(masterRow.removeFromLeft(145));
+    audioSettingsButton.setBounds(masterRow.removeFromLeft(135));
     masterRow.removeFromLeft(8);
-    resetClipButton.setBounds(masterRow.removeFromLeft(105));
-    masterRow.removeFromLeft(12);
+    resetClipButton.setBounds(masterRow.removeFromLeft(95));
+    masterRow.removeFromLeft(8);
+    guitarInputLabel.setBounds(masterRow.removeFromLeft(112));
+    masterRow.removeFromLeft(4);
+    guitarInputBox.setBounds(masterRow.removeFromLeft(175));
+    masterRow.removeFromLeft(10);
     monitorToggle.setBounds(masterRow);
 
     bounds.removeFromTop(6);

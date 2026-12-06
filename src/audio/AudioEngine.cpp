@@ -34,6 +34,8 @@ void AudioEngine::prepareInternalBuffers(double sampleRate, int blockSize)
     smoothedMuteGain.reset(currentSampleRate, 0.020);
     smoothedRefToneGain.reset(currentSampleRate, 0.020);
 
+    metronomeEngine.prepare(currentSampleRate);
+
     smoothedInputGain.setCurrentAndTargetValue(targetInputGain.load(std::memory_order_relaxed));
     smoothedOutputGain.setCurrentAndTargetValue(targetOutputGain.load(std::memory_order_relaxed));
     const bool muted = emergencyMuted.load(std::memory_order_relaxed)
@@ -82,13 +84,76 @@ void AudioEngine::withAudioCallbackPaused(Fn&& fn)
     transitionMuted.store(false, std::memory_order_relaxed);
 }
 
-juce::String AudioEngine::initialiseDefaultDevice()
+int AudioEngine::computeActiveCallbackSlot(const juce::BigInteger& activeInputChannels,
+                                           int selectedHardwareChannel) noexcept
+{
+    if (selectedHardwareChannel < 0 || !activeInputChannels[selectedHardwareChannel])
+        return -1;
+
+    int slot = 0;
+    for (int ch = 0; ch < selectedHardwareChannel; ++ch)
+    {
+        if (activeInputChannels[ch])
+            ++slot;
+    }
+    return slot;
+}
+
+void AudioEngine::setGuitarInputChannel(int hwChannelIndex)
+{
+    hwChannelIndex = std::max(0, hwChannelIndex);
+
+    if (auto* dev = deviceManager.getCurrentAudioDevice())
+    {
+        const auto inNames = dev->getInputChannelNames();
+        if (inNames.size() > 0)
+            hwChannelIndex = std::clamp(hwChannelIndex, 0, inNames.size() - 1);
+
+        selectedGuitarInputChannel.store(hwChannelIndex, std::memory_order_relaxed);
+
+        auto activeIn = dev->getActiveInputChannels();
+        if (!activeIn[hwChannelIndex])
+        {
+            auto setup = deviceManager.getAudioDeviceSetup();
+            setup.useDefaultInputChannels = false;
+            setup.inputChannels.setBit(hwChannelIndex);
+            deviceManager.setAudioDeviceSetup(setup, true);
+
+            if (auto* updatedDev = deviceManager.getCurrentAudioDevice())
+                activeIn = updatedDev->getActiveInputChannels();
+        }
+
+        const int slot = computeActiveCallbackSlot(activeIn, hwChannelIndex);
+        activeDiCallbackChannelIndex.store(slot, std::memory_order_relaxed);
+    }
+    else
+    {
+        selectedGuitarInputChannel.store(hwChannelIndex, std::memory_order_relaxed);
+        activeDiCallbackChannelIndex.store(hwChannelIndex, std::memory_order_relaxed);
+    }
+}
+
+int AudioEngine::getGuitarInputChannel() const noexcept
+{
+    return selectedGuitarInputChannel.load(std::memory_order_relaxed);
+}
+
+juce::StringArray AudioEngine::getAvailableInputChannelNames() const
+{
+    if (auto* dev = deviceManager.getCurrentAudioDevice())
+        return dev->getInputChannelNames();
+
+    return {};
+}
+
+juce::String AudioEngine::initialiseDefaultDevice(int preferredGuitarChannel)
 {
     // Safe startup defaults (§7, §32.1)
     emergencyMuted.store(true, std::memory_order_relaxed);
     softwareMonitoringEnabled.store(true, std::memory_order_relaxed);
+    selectedGuitarInputChannel.store(std::max(0, preferredGuitarChannel), std::memory_order_relaxed);
 
-    juce::String initError = deviceManager.initialiseWithDefaultDevices(1, 2);
+    juce::String initError = deviceManager.initialiseWithDefaultDevices(2, 2);
 
     // Prefer Behringer UMC204HD if available in current device types (without forcing incompatible settings)
     const auto& types = deviceManager.getAvailableDeviceTypes();
@@ -130,11 +195,20 @@ juce::String AudioEngine::initialiseDefaultDevice()
             setup.useDefaultOutputChannels = false;
             setup.inputChannels.clear();
             setup.inputChannels.setBit(0);
+            setup.inputChannels.setBit(1);
             setup.outputChannels.clear();
             setup.outputChannels.setBit(0);
             setup.outputChannels.setBit(1);
 
-            const auto applyErr = deviceManager.setAudioDeviceSetup(setup, true);
+            auto applyErr = deviceManager.setAudioDeviceSetup(setup, true);
+            if (applyErr.isNotEmpty())
+            {
+                // Fallback to 1 input channel if driver rejects 2
+                setup.inputChannels.clear();
+                setup.inputChannels.setBit(0);
+                applyErr = deviceManager.setAudioDeviceSetup(setup, true);
+            }
+
             if (applyErr.isEmpty())
             {
                 initError.clear();
@@ -142,6 +216,8 @@ juce::String AudioEngine::initialiseDefaultDevice()
             }
         }
     }
+
+    setGuitarInputChannel(preferredGuitarChannel);
 
     if (!callbackRegistered)
     {
@@ -389,6 +465,16 @@ AudioTelemetrySnapshot AudioEngine::getTelemetrySnapshot() const
     snap.softwareMonitoringEnabled = softwareMonitoringEnabled.load(std::memory_order_relaxed);
     snap.inputGainLinear = targetInputGain.load(std::memory_order_relaxed);
     snap.outputGainLinear = targetOutputGain.load(std::memory_order_relaxed);
+
+    snap.selectedGuitarInputChannel = selectedGuitarInputChannel.load(std::memory_order_relaxed);
+    if (auto* dev = deviceManager.getCurrentAudioDevice())
+    {
+        const auto names = dev->getInputChannelNames();
+        if (snap.selectedGuitarInputChannel >= 0 && snap.selectedGuitarInputChannel < names.size())
+            snap.selectedGuitarInputName = names[snap.selectedGuitarInputChannel];
+    }
+    if (snap.selectedGuitarInputName.isEmpty())
+        snap.selectedGuitarInputName = "IN " + juce::String(snap.selectedGuitarInputChannel + 1);
     return snap;
 }
 
@@ -400,6 +486,17 @@ void AudioEngine::audioDeviceAboutToStart(juce::AudioIODevice* device)
     const int bs = (device != nullptr && device->getCurrentBufferSizeSamples() > 0)
                        ? device->getCurrentBufferSizeSamples()
                        : 256;
+
+    if (device != nullptr)
+    {
+        const auto activeIn = device->getActiveInputChannels();
+        const int desiredHw = selectedGuitarInputChannel.load(std::memory_order_relaxed);
+        int slot = computeActiveCallbackSlot(activeIn, desiredHw);
+        const auto inNames = device->getInputChannelNames();
+        if (slot < 0 && inNames.size() > 0 && desiredHw >= inNames.size() && activeIn.countNumberOfSetBits() > 0)
+            slot = 0;
+        activeDiCallbackChannelIndex.store(slot, std::memory_order_relaxed);
+    }
 
     if (pluginHost.isLoaded())
         pluginHost.prepareForAudio(sr, bs);
@@ -433,6 +530,19 @@ void AudioEngine::processSyntheticBlockForTest(const float* monoDiIn,
     smoothedRefToneGain.setCurrentAndTargetValue(refActive ? referenceToneGainLinear.load(std::memory_order_relaxed) : 0.0f);
 
     processAudioBlockInternal(monoDiIn, outLeft, outRight, numSamples);
+}
+
+void AudioEngine::processMultiChannelSyntheticBlockForTest(const float* const* inputChannels,
+                                                           int numInputChannels,
+                                                           float* outLeft,
+                                                           float* outRight,
+                                                           int numSamples)
+{
+    const int diSlot = activeDiCallbackChannelIndex.load(std::memory_order_relaxed);
+    const float* diChannel = (inputChannels != nullptr && diSlot >= 0 && diSlot < numInputChannels)
+                                 ? inputChannels[diSlot]
+                                 : nullptr;
+    processSyntheticBlockForTest(diChannel, outLeft, outRight, numSamples);
 }
 
 void AudioEngine::processAudioBlockInternal(const float* diChannel,
@@ -579,6 +689,20 @@ void AudioEngine::processAudioBlockInternal(const float* diChannel,
             outRight[i] = r;
     }
 
+    // 5. Mix sample-clock metronome strictly AFTER AmpliTube VST3 & DI ring buffer capture
+    //    (gated only by emergencyMute so guitarist can still hear click while tuning/practicing)
+    if (!emergencyMuted.load(std::memory_order_relaxed) && metronomeEngine.isRunning())
+    {
+        metronomeEngine.renderBlockAdd(outLeft, outRight, safeSamples);
+        for (int i = 0; i < safeSamples; ++i)
+        {
+            if (outLeft != nullptr)
+                outLeft[i] = std::clamp(outLeft[i], -1.0f, 1.0f);
+            if (outRight != nullptr)
+                outRight[i] = std::clamp(outRight[i], -1.0f, 1.0f);
+        }
+    }
+
     outRms.store(safeSamples > 0 ? static_cast<float>(std::sqrt(outSumSq / static_cast<double>(safeSamples))) : 0.0f,
                  std::memory_order_relaxed);
     outPeak.store(outPeakVal, std::memory_order_relaxed);
@@ -605,7 +729,10 @@ void AudioEngine::audioDeviceIOCallbackWithContext(const float* const* inputChan
             juce::FloatVectorOperations::clear(outputChannelData[ch], numSamples);
     }
 
-    const float* diChannel = (numInputChannels > 0 && inputChannelData != nullptr) ? inputChannelData[0] : nullptr;
+    const int diSlot = activeDiCallbackChannelIndex.load(std::memory_order_relaxed);
+    const float* diChannel = (inputChannelData != nullptr && diSlot >= 0 && diSlot < numInputChannels)
+                                 ? inputChannelData[diSlot]
+                                 : nullptr;
     float* outL = (numOutputChannels > 0 && outputChannelData != nullptr) ? outputChannelData[0] : nullptr;
     float* outR = (numOutputChannels > 1 && outputChannelData != nullptr) ? outputChannelData[1] : nullptr;
 

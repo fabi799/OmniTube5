@@ -46,3 +46,17 @@ Registro real de comprobaciones, compilaciones y pruebas ejecutadas. Ningún res
 - [ ] Apertura del editor nativo gráfico de `AmpliTube 5.vst3` dentro de `OmniTube5.exe` y flujo completo con preset personal del usuario (`OMNI-020`, `OMNI-030`).
 - [ ] Verificación de audio físico con **Behringer UMC204HD** en WASAPI compartido/exclusivo y ASIO (`OMNI-010`).
 - [ ] Verificación cuantitativa de afinador con señales sintéticas y con guitarra real Squier Affinity Stratocaster HSS (`OMNI-040`).
+
+
+### Fase 5 (`OMNI-050`) + Aislamiento de entrada de guitarra (2026-12-06)
+- **Debug WASAPI**: `powershell -ExecutionPolicy Bypass -File .\scripts\build.ps1 -Config Debug -JuceDir .\references\JUCE` -> **PASS** (0 errores).
+- **Tests Debug (CTest + `OmniTube5Tests`)**: `powershell -ExecutionPolicy Bypass -File .\scripts\test.ps1 -Config Debug` -> **PASS** (**25/25 suites, 0 fallos, `0.74 s`**):
+  - `GuitarInputChannelIsolationTests` (3 sub-tests): mapeo `computeActiveCallbackSlot` (estéreo, mono en IN 2, canales dispersos), aislamiento de micrófono `1000 Hz` en `IN 1` vs guitarra `E2 82.41 Hz` en `IN 2` (cero fuga hacia `OmniTune`), y persistencia de `guitarInputChannelIndex` en `AppSettings`.
+  - `MetronomeEngineTests` (3 sub-tests): espaciado exacto de `24000` muestras/pulso en 16 pulsos a `120 BPM / 48 kHz` (deriva 0), acento > pulso normal, subdivisión con swing 60 % + Tap Tempo (`120.0 BPM`), y cero fuga del click al ring-buffer DI de `AudioEngine`.
+- **Release ASIO + promoción estable**: `powershell -ExecutionPolicy Bypass -File .\scripts\build.ps1 -Config Release -EnableAsio -JuceDir .\references\JUCE -PromoteStable` -> **PASS** (`dist/stable/OmniTube5.exe` y `dist/stable/OmniTube5ScanWorker.exe`).
+- **Tests Release (CTest + `OmniTube5Tests`)**: `powershell -ExecutionPolicy Bypass -File .\scripts\test.ps1 -Config Release` -> **PASS** (**25/25 suites, 0 fallos, `0.37 s`**).
+- **Empaquetado portable**: `powershell -ExecutionPolicy Bypass -File .\scripts\package.ps1 -Config Release -Channel development` -> **PASS** (`dist/development/OmniTube5-0.1.0-dev-win-x64-portable.zip`, SHA-256 `7aed71d028efabe4eeb9c74c9ca9fa20f72f81e681be65646c553172a92fee4c`).
+- **Regresión VST3 real (`OmniTube5Vst3Probe.exe`)**: **PASS** contra `AmpliTube 5.vst3` v5.10.9 (`13752` bytes, latencia `7` muestras, `deltaRMS = 0.00 dB`).
+- **Pendiente de verificación física local**:
+  - [ ] Prueba real con **Behringer UMC204HD** con micrófono y guitarra conectados simultáneamente comprobando aislamiento del canal seleccionado (`Entrada Guitarra:`) en `OmniTune` y `AmpliTube 5.vst3`.
+  - [ ] Prueba auditiva del metrónomo junto a AmpliTube 5 y prueba con guitarra real **Squier Affinity Stratocaster HSS**.

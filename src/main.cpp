@@ -39,7 +39,7 @@ public:
             loadedSettings.customPresetsDir.isNotEmpty() ? juce::File(loadedSettings.customPresetsDir) : juce::File());
 
         audioEngine = std::make_unique<AudioEngine>();
-        (void) audioEngine->initialiseDefaultDevice();
+        (void) audioEngine->initialiseDefaultDevice(loadedSettings.guitarInputChannelIndex);
 
         mainWindow = std::make_unique<ui::MainWindow>(
             getApplicationName(),

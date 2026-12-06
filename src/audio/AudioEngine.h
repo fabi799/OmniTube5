@@ -1,6 +1,7 @@
 #pragma once
 
 #include "amplitube/Vst3PluginHost.h"
+#include "practice/MetronomeEngine.h"
 
 #include <juce_audio_basics/juce_audio_basics.h>
 #include <juce_audio_devices/juce_audio_devices.h>
@@ -47,6 +48,9 @@ struct AudioTelemetrySnapshot
     bool softwareMonitoringEnabled = true;
     float inputGainLinear = 1.0f;
     float outputGainLinear = 0.25f;
+
+    int selectedGuitarInputChannel = 0;
+    juce::String selectedGuitarInputName;
 };
 
 // Decoupled real-time audio engine hosting Vst3PluginHost (PROJECT_SPEC.md §6, §7, §8.3, §9.7).
@@ -59,8 +63,15 @@ public:
 
     // Initializes WASAPI (and ASIO when compiled in). Prefers Behringer UMC204HD when present.
     // Always starts with emergencyMuted = true for safe startup (§7, §32.1).
-    [[nodiscard]] juce::String initialiseDefaultDevice();
+    [[nodiscard]] juce::String initialiseDefaultDevice(int preferredGuitarChannel = 0);
     void shutdown();
+
+    // Explicit physical guitar input channel isolation (prevents mic bleed on multi-input interfaces like UMC204HD)
+    [[nodiscard]] static int computeActiveCallbackSlot(const juce::BigInteger& activeInputChannels,
+                                                       int selectedHardwareChannel) noexcept;
+    void setGuitarInputChannel(int hwChannelIndex);
+    [[nodiscard]] int getGuitarInputChannel() const noexcept;
+    [[nodiscard]] juce::StringArray getAvailableInputChannelNames() const;
 
     // Cleanly releases the audio device before launching AmpliTube Standalone (§8.1)
     void suspendForExternalApp();
@@ -108,11 +119,19 @@ public:
 
     void resetClipIndicators() noexcept;
 
-    // Deterministic offline test hook exercising the exact RT audio routing path without hardware
+    // Deterministic offline test hooks exercising the exact RT audio routing path without hardware
     void processSyntheticBlockForTest(const float* monoDiIn,
                                       float* outLeft,
                                       float* outRight,
                                       int numSamples);
+    void processMultiChannelSyntheticBlockForTest(const float* const* inputChannels,
+                                                  int numInputChannels,
+                                                  float* outLeft,
+                                                  float* outRight,
+                                                  int numSamples);
+
+    [[nodiscard]] practice::MetronomeEngine& getMetronome() noexcept { return metronomeEngine; }
+    [[nodiscard]] practice::MetronomeTelemetry getMetronomeTelemetry() const noexcept { return metronomeEngine.getTelemetry(); }
 
     [[nodiscard]] AudioTelemetrySnapshot getTelemetrySnapshot() const;
     [[nodiscard]] juce::AudioDeviceManager& getDeviceManager() noexcept { return deviceManager; }
@@ -138,6 +157,11 @@ private:
 
     juce::AudioDeviceManager deviceManager;
     Vst3PluginHost pluginHost;
+    practice::MetronomeEngine metronomeEngine;
+
+    // Guitar input channel selection (hardware channel index -> active callback slot)
+    std::atomic<int> selectedGuitarInputChannel { 0 };
+    std::atomic<int> activeDiCallbackChannelIndex { 0 };
 
     // Pre-allocated RT buffers (resized ONLY outside the audio callback)
     juce::AudioBuffer<float> pluginProcessBuffer;
