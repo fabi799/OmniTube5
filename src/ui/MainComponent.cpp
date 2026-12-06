@@ -39,7 +39,8 @@ MainComponent::MainComponent(const AppPaths& paths,
       startupDecision(startup),
       ampliTubeStatus(ampliTubeInfo),
       safeModeBannerVisible(startup.blockPluginAutoLoad),
-      mySoundsComponent(paths, scenes, ampliTubeInfo.presetsDirectory)
+      mySoundsComponent(paths, scenes, ampliTubeInfo.presetsDirectory),
+      omniTuneComponent(engine, omniTuneEngine)
 {
     setLookAndFeel(&lookAndFeel);
 
@@ -107,6 +108,12 @@ MainComponent::MainComponent(const AppPaths& paths,
 
     outMeterLabel.setFont(juce::FontOptions(13.0f));
     addAndMakeVisible(outMeterLabel);
+
+    compactTunerLabel.setFont(juce::FontOptions(13.0f, juce::Font::bold));
+    compactTunerLabel.setJustificationType(juce::Justification::centredRight);
+    compactTunerLabel.setText("OmniTune: --", juce::dontSendNotification);
+    compactTunerLabel.setColour(juce::Label::textColourId, colors::kTextSecondary);
+    addAndMakeVisible(compactTunerLabel);
 
     monitorToggle.setButtonText(
         juce::String::fromUTF8("Monitorización software (UMC204HD: pon MIX en PB)"));
@@ -293,12 +300,13 @@ MainComponent::MainComponent(const AppPaths& paths,
     tabs.setTabBarDepth(30);
     tabs.addTab("Rig / AmpliTube", colors::kBackground, &rigTabContent, false);
     tabs.addTab("Mis sonidos", colors::kBackground, &mySoundsComponent, false);
+    tabs.addTab("OmniTune", colors::kBackground, &omniTuneComponent, false);
     addAndMakeVisible(tabs);
 
     updateMuteVisualState();
     updateControlStates();
     setSize(1020, 740);
-    startTimerHz(20);
+    startTimerHz(30);
 
     // Optional clean-boot last scene restore (blocked automatically in Safe Mode — §9.6, §32.1)
     if (startupDecision.mode == StartupMode::normal
@@ -317,6 +325,8 @@ MainComponent::MainComponent(const AppPaths& paths,
 MainComponent::~MainComponent()
 {
     stopTimer();
+    audioEngine.setReferenceTone(false, 440.0);
+    audioEngine.setTunerMute(false);
     closePluginEditorWindow();
     audioEngine.unloadVst3Plugin();
     setLookAndFeel(nullptr);
@@ -789,6 +799,27 @@ void MainComponent::timerCallback()
     outMeterLabel.setColour(juce::Label::textColourId,
                             latestTelemetry.outClipped ? colors::kErrorRed : colors::kAmber);
 
+    // Poll OmniTune outside the RT audio callback (lock-free DI ring buffer — §10, §22)
+    const auto tunerReading = omniTuneEngine.pollFromAudioEngine(audioEngine, 1.0 / 30.0);
+    omniTuneComponent.setReading(tunerReading);
+
+    if (tunerReading.hasPitch)
+    {
+        std::ostringstream toss;
+        toss << "OmniTune: " << tunerReading.fullNoteName.toStdString()
+             << " (" << (tunerReading.smoothedCents >= 0.0 ? "+" : "")
+             << std::fixed << std::setprecision(1) << tunerReading.smoothedCents << " ct)"
+             << (tunerReading.inTune ? " [OK]" : "");
+        compactTunerLabel.setText(juce::String(toss.str()), juce::dontSendNotification);
+        compactTunerLabel.setColour(juce::Label::textColourId,
+                                    tunerReading.inTune ? colors::kOkGreen : colors::kAmber);
+    }
+    else
+    {
+        compactTunerLabel.setText("OmniTune: --", juce::dontSendNotification);
+        compactTunerLabel.setColour(juce::Label::textColourId, colors::kTextSecondary);
+    }
+
     updateControlStates();
     repaint();
 }
@@ -898,8 +929,10 @@ void MainComponent::resized()
 
     bounds.removeFromTop(6);
     auto meterRow = bounds.removeFromTop(22);
-    diMeterLabel.setBounds(meterRow.removeFromLeft(meterRow.getWidth() / 2));
-    outMeterLabel.setBounds(meterRow);
+    const int thirdW = meterRow.getWidth() / 3;
+    diMeterLabel.setBounds(meterRow.removeFromLeft(thirdW));
+    outMeterLabel.setBounds(meterRow.removeFromLeft(thirdW));
+    compactTunerLabel.setBounds(meterRow);
 
     bounds.removeFromTop(10);
     tabs.setBounds(bounds);

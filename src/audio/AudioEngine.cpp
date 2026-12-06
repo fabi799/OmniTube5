@@ -20,6 +20,7 @@ void AudioEngine::prepareInternalBuffers(double sampleRate, int blockSize)
 {
     currentSampleRate = (sampleRate > 0.0) ? sampleRate : 48000.0;
     currentBlockSize = (blockSize > 0) ? blockSize : 256;
+    atomicSampleRate.store(currentSampleRate, std::memory_order_relaxed);
 
     const int pluginCh = std::max({ 2,
                                     pluginHost.getTotalNumInputChannels(),
@@ -31,13 +32,16 @@ void AudioEngine::prepareInternalBuffers(double sampleRate, int blockSize)
     smoothedInputGain.reset(currentSampleRate, 0.020);
     smoothedOutputGain.reset(currentSampleRate, 0.020);
     smoothedMuteGain.reset(currentSampleRate, 0.020);
+    smoothedRefToneGain.reset(currentSampleRate, 0.020);
 
     smoothedInputGain.setCurrentAndTargetValue(targetInputGain.load(std::memory_order_relaxed));
     smoothedOutputGain.setCurrentAndTargetValue(targetOutputGain.load(std::memory_order_relaxed));
     const bool muted = emergencyMuted.load(std::memory_order_relaxed)
+                    || tunerMuted.load(std::memory_order_relaxed)
                     || transitionMuted.load(std::memory_order_relaxed)
                     || !softwareMonitoringEnabled.load(std::memory_order_relaxed);
     smoothedMuteGain.setCurrentAndTargetValue(muted ? 0.0f : 1.0f);
+    smoothedRefToneGain.setCurrentAndTargetValue(0.0f);
 }
 
 template <typename Fn>
@@ -266,6 +270,49 @@ bool AudioEngine::isEmergencyMuted() const noexcept
     return emergencyMuted.load(std::memory_order_relaxed);
 }
 
+void AudioEngine::setTunerMute(bool shouldMute) noexcept
+{
+    tunerMuted.store(shouldMute, std::memory_order_relaxed);
+}
+
+bool AudioEngine::isTunerMuteActive() const noexcept
+{
+    return tunerMuted.load(std::memory_order_relaxed);
+}
+
+void AudioEngine::setReferenceTone(bool enabled, double frequencyHz, float gainLinear) noexcept
+{
+    referenceToneFrequencyHz.store(std::clamp(frequencyHz, 25.0, 2000.0), std::memory_order_relaxed);
+    // Hard safety cap at 0.12f (-18.4 dBFS) for comfortable ear-safe tuning reference (§10)
+    referenceToneGainLinear.store(std::clamp(gainLinear, 0.0f, 0.12f), std::memory_order_relaxed);
+    referenceToneEnabled.store(enabled, std::memory_order_relaxed);
+}
+
+bool AudioEngine::isReferenceToneEnabled() const noexcept
+{
+    return referenceToneEnabled.load(std::memory_order_relaxed);
+}
+
+bool AudioEngine::copyRecentDiSamples(float* destBuffer, int numSamples, double& outSampleRate) const noexcept
+{
+    outSampleRate = atomicSampleRate.load(std::memory_order_relaxed);
+    if (destBuffer == nullptr || numSamples <= 0 || static_cast<size_t>(numSamples) > kDiRingCapacity)
+        return false;
+
+    const std::uint64_t written = diRingWriteCount.load(std::memory_order_acquire);
+    if (written < static_cast<std::uint64_t>(numSamples))
+        return false;
+
+    const std::uint64_t startPos = written - static_cast<std::uint64_t>(numSamples);
+    for (int i = 0; i < numSamples; ++i)
+    {
+        const size_t idx = static_cast<size_t>((startPos + static_cast<std::uint64_t>(i)) & (kDiRingCapacity - 1));
+        destBuffer[i] = diRingBuffer[idx];
+    }
+
+    return true;
+}
+
 void AudioEngine::setInputGainLinear(float gain) noexcept
 {
     targetInputGain.store(std::clamp(gain, 0.0f, 4.0f), std::memory_order_relaxed);
@@ -377,9 +424,13 @@ void AudioEngine::processSyntheticBlockForTest(const float* monoDiIn,
     smoothedInputGain.setCurrentAndTargetValue(targetInputGain.load(std::memory_order_relaxed));
     smoothedOutputGain.setCurrentAndTargetValue(targetOutputGain.load(std::memory_order_relaxed));
     const bool muted = emergencyMuted.load(std::memory_order_relaxed)
+                    || tunerMuted.load(std::memory_order_relaxed)
                     || transitionMuted.load(std::memory_order_relaxed)
                     || !softwareMonitoringEnabled.load(std::memory_order_relaxed);
     smoothedMuteGain.setCurrentAndTargetValue(muted ? 0.0f : 1.0f);
+    const bool refActive = referenceToneEnabled.load(std::memory_order_relaxed)
+                        && !emergencyMuted.load(std::memory_order_relaxed);
+    smoothedRefToneGain.setCurrentAndTargetValue(refActive ? referenceToneGainLinear.load(std::memory_order_relaxed) : 0.0f);
 
     processAudioBlockInternal(monoDiIn, outLeft, outRight, numSamples);
 }
@@ -395,13 +446,27 @@ void AudioEngine::processAudioBlockInternal(const float* diChannel,
     smoothedInputGain.setTargetValue(targetInputGain.load(std::memory_order_relaxed));
     smoothedOutputGain.setTargetValue(targetOutputGain.load(std::memory_order_relaxed));
     const bool muted = emergencyMuted.load(std::memory_order_relaxed)
+                    || tunerMuted.load(std::memory_order_relaxed)
                     || transitionMuted.load(std::memory_order_relaxed)
                     || !softwareMonitoringEnabled.load(std::memory_order_relaxed);
     smoothedMuteGain.setTargetValue(muted ? 0.0f : 1.0f);
 
-    // 1. Measure clean DI input
+    const bool refActive = referenceToneEnabled.load(std::memory_order_relaxed)
+                        && !emergencyMuted.load(std::memory_order_relaxed);
+    smoothedRefToneGain.setTargetValue(refActive ? referenceToneGainLinear.load(std::memory_order_relaxed) : 0.0f);
+
+    // 1. Measure clean DI input & push into wait-free DI ring buffer for OmniTune (pre-gain, pre-VST3)
     if (diChannel != nullptr)
     {
+        std::uint64_t wPos = diRingWriteCount.load(std::memory_order_relaxed);
+        for (int i = 0; i < numSamples; ++i)
+        {
+            const float raw = std::isfinite(diChannel[i]) ? diChannel[i] : 0.0f;
+            diRingBuffer[static_cast<size_t>(wPos & (kDiRingCapacity - 1))] = raw;
+            ++wPos;
+        }
+        diRingWriteCount.store(wPos, std::memory_order_release);
+
         const auto diStats = math::measureBlockMetrics(diChannel, numSamples);
         diRms.store(diStats.rms, std::memory_order_relaxed);
         diPeak.store(diStats.peak, std::memory_order_relaxed);
@@ -464,11 +529,26 @@ void AudioEngine::processAudioBlockInternal(const float* diChannel,
     bool outClip = false;
     bool blockFinite = true;
 
+    const double refFreq = referenceToneFrequencyHz.load(std::memory_order_relaxed);
+    const double refPhaseInc = (currentSampleRate > 0.0)
+        ? (2.0 * juce::MathConstants<double>::pi * refFreq / currentSampleRate)
+        : 0.0;
+
     for (int i = 0; i < safeSamples; ++i)
     {
         const float scale = smoothedOutputGain.getNextValue() * smoothedMuteGain.getNextValue();
-        float l = srcL[i] * scale;
-        float r = srcR[i] * scale;
+        const float refGain = smoothedRefToneGain.getNextValue();
+        float refSample = 0.0f;
+        if (refGain > 1.0e-6f)
+        {
+            refSample = static_cast<float>(std::sin(referenceTonePhase)) * refGain;
+            referenceTonePhase += refPhaseInc;
+            if (referenceTonePhase >= 2.0 * juce::MathConstants<double>::pi)
+                referenceTonePhase -= 2.0 * juce::MathConstants<double>::pi;
+        }
+
+        float l = srcL[i] * scale + refSample;
+        float r = srcR[i] * scale + refSample;
 
         if (!std::isfinite(l))
         {

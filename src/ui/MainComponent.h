@@ -6,8 +6,10 @@
 #include "core/AppSettings.h"
 #include "core/RecoveryJournal.h"
 #include "scenes/SceneManager.h"
+#include "tuner/OmniTuneEngine.h"
 #include "ui/MySoundsComponent.h"
 #include "ui/OmniLookAndFeel.h"
+#include "ui/OmniTuneComponent.h"
 #include "ui/PluginEditorWindow.h"
 
 #include <juce_audio_utils/juce_audio_utils.h>
@@ -83,12 +85,15 @@ private:
     juce::TextButton resetClipButton;
     juce::Label diMeterLabel;
     juce::Label outMeterLabel;
+    juce::Label compactTunerLabel;
     juce::ToggleButton monitorToggle;
 
-    // Real operational tabs only: Rig / AmpliTube + Mis sonidos (§19)
+    // Real operational tabs only: Rig / AmpliTube, Mis sonidos, OmniTune (§19)
     juce::TabbedComponent tabs { juce::TabbedButtonBar::TabsAtTop };
     juce::Component rigTabContent;
     MySoundsComponent mySoundsComponent;
+    tuner::OmniTuneEngine omniTuneEngine;
+    OmniTuneComponent omniTuneComponent;
 
     // Tab 1 (Rig / AmpliTube) controls
     juce::Label inputGainLabel;

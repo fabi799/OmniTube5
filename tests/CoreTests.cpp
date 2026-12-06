@@ -7,12 +7,18 @@
 #include "core/AudioMath.h"
 #include "core/RecoveryJournal.h"
 #include "scenes/SceneManager.h"
+#include "tuner/OmniTuneEngine.h"
+#include "tuner/TuningDefinitions.h"
 
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_core/juce_core.h>
+#include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <iomanip>
+#include <iostream>
 #include <limits>
+#include <random>
 #include <vector>
 
 namespace omnitube::tests
@@ -592,6 +598,231 @@ public:
     }
 };
 
+class OmniTuneQuantitativeTests final : public juce::UnitTest
+{
+public:
+    OmniTuneQuantitativeTests() : UnitTest("OmniTuneQuantitativeTests", "Tuner") {}
+
+    void runTest() override
+    {
+        auto makeSine = [](double freqHz, double sampleRate, int numSamples, float amp = 0.5f)
+        {
+            std::vector<float> buf(static_cast<size_t>(numSamples), 0.0f);
+            const double inc = 2.0 * juce::MathConstants<double>::pi * freqHz / sampleRate;
+            for (int i = 0; i < numSamples; ++i)
+                buf[static_cast<size_t>(i)] = amp * static_cast<float>(std::sin(inc * static_cast<double>(i)));
+            return buf;
+        };
+
+        auto evaluateSweep = [&](tuner::PitchAlgorithm algo, double sampleRate, const char* label)
+        {
+            tuner::OmniTuneEngine engine;
+            engine.prepare(sampleRate);
+            auto cfg = engine.getConfig();
+            cfg.algorithm = algo;
+            cfg.mode = tuner::TunerMode::chromatic;
+            engine.setConfig(cfg);
+
+            const int warmup = engine.getRecommendedWarmupSamples();
+            const int win = engine.getAnalysisWindowSamples();
+            const int total = warmup + win;
+
+            // 16 musical frequencies spanning B0 (30.87 Hz) to F#6 (1479.98 Hz) (§10.3: 30-1500 Hz)
+            const std::vector<double> freqs {
+                30.8677, 41.2034, 55.0000, 61.7354, 73.4162, 82.4069, 110.0000, 146.8324,
+                195.9977, 246.9417, 329.6276, 440.0000, 587.3295, 880.0000, 1174.659, 1479.978
+            };
+
+            std::vector<double> absErrors;
+            int octaveErrors = 0;
+            int missed = 0;
+
+            for (double f : freqs)
+            {
+                engine.resetTracking();
+                const auto sig = makeSine(f, sampleRate, total, 0.5f);
+                const auto r = engine.analyzeBuffer(sig.data(), total, warmup, 1.0 / 30.0);
+                if (!r.hasPitch)
+                {
+                    ++missed;
+                    continue;
+                }
+
+                const double errCents = std::abs(math::frequencyToCents(r.measuredHz, f));
+                if (errCents > 500.0)
+                    ++octaveErrors;
+                absErrors.push_back(errCents);
+            }
+
+            std::sort(absErrors.begin(), absErrors.end());
+            double meanErr = 0.0;
+            for (double e : absErrors) meanErr += e;
+            if (!absErrors.empty()) meanErr /= static_cast<double>(absErrors.size());
+            const double maxErr = absErrors.empty() ? 999.0 : absErrors.back();
+            const double p95Err = absErrors.empty() ? 999.0
+                : absErrors[static_cast<size_t>(std::min<size_t>(absErrors.size() - 1,
+                                                                 static_cast<size_t>(std::ceil(0.95 * static_cast<double>(absErrors.size()))) - 1))];
+
+            std::cout << std::fixed << std::setprecision(4)
+                      << "  [OmniTune Metric] " << label << " @ " << static_cast<int>(sampleRate) << " Hz: "
+                      << "mean=" << meanErr << " ct, p95=" << p95Err << " ct, max=" << maxErr
+                      << " ct, octaveErrors=" << octaveErrors << ", missed=" << missed << std::endl;
+
+            expectEquals(missed, 0);
+            expectEquals(octaveErrors, 0);
+            expect(meanErr <= 1.0);
+            expect(p95Err <= 1.0);
+            expect(maxErr <= 2.0);
+        };
+
+        beginTest("Wide-band clean sinusoid sweep (30.87-1480 Hz) at 48 kHz and 44.1 kHz (§10.3)");
+        evaluateSweep(tuner::PitchAlgorithm::yin, 48000.0, "YIN");
+        evaluateSweep(tuner::PitchAlgorithm::mpm, 48000.0, "MPM");
+        evaluateSweep(tuner::PitchAlgorithm::yin, 44100.0, "YIN");
+        evaluateSweep(tuner::PitchAlgorithm::mpm, 44100.0, "MPM");
+
+        beginTest("Harmonic-rich, noisy (SNR 20 dB), decaying, and hard-clipped guitar strings (§10.3)");
+        {
+            constexpr double sr = 48000.0;
+            tuner::OmniTuneEngine engine;
+            engine.prepare(sr);
+            const int warmup = engine.getRecommendedWarmupSamples();
+            const int total = warmup + engine.getAnalysisWindowSamples();
+            const std::vector<double> guitarStrings { 82.4069, 110.0, 146.8324, 195.9977, 246.9417, 329.6276 };
+
+            std::mt19937 rng(42);
+            std::normal_distribution<float> noise(0.0f, 0.03f);
+
+            int harmonicOctaveErrors = 0;
+            double maxHarmonicErr = 0.0;
+
+            for (double f : guitarStrings)
+            {
+                const double inc = 2.0 * juce::MathConstants<double>::pi * f / sr;
+
+                // 1. Strong 2nd/3rd/4th harmonics + noise + exponential decay
+                std::vector<float> complexSig(static_cast<size_t>(total), 0.0f);
+                for (int i = 0; i < total; ++i)
+                {
+                    const double t = static_cast<double>(i) / sr;
+                    const float env = static_cast<float>(std::exp(-t / 0.8));
+                    const double w = inc * static_cast<double>(i);
+                    const float val = 0.45f * static_cast<float>(std::sin(w))
+                                    + 0.55f * static_cast<float>(std::sin(2.0 * w + 0.3))
+                                    + 0.25f * static_cast<float>(std::sin(3.0 * w + 0.7))
+                                    + 0.15f * static_cast<float>(std::sin(4.0 * w + 1.1));
+                    complexSig[static_cast<size_t>(i)] = env * val + noise(rng);
+                }
+
+                engine.resetTracking();
+                const auto rComplex = engine.analyzeBuffer(complexSig.data(), total, warmup, 1.0 / 30.0);
+                expect(rComplex.hasPitch);
+                const double errC = std::abs(math::frequencyToCents(rComplex.measuredHz, f));
+                if (errC > 500.0) ++harmonicOctaveErrors;
+                maxHarmonicErr = std::max(maxHarmonicErr, errC);
+                expect(errC <= 1.5);
+
+                // 2. Hard-clipped signal
+                std::vector<float> clipped(static_cast<size_t>(total), 0.0f);
+                for (int i = 0; i < total; ++i)
+                    clipped[static_cast<size_t>(i)] = std::clamp(4.0f * static_cast<float>(std::sin(inc * static_cast<double>(i))), -1.0f, 1.0f);
+
+                engine.resetTracking();
+                const auto rClip = engine.analyzeBuffer(clipped.data(), total, warmup, 1.0 / 30.0);
+                expect(rClip.hasPitch);
+                expect(std::abs(math::frequencyToCents(rClip.measuredHz, f)) <= 1.5);
+            }
+
+            std::cout << std::fixed << std::setprecision(4)
+                      << "  [OmniTune Metric] Harmonics+Noise+Decay guitar strings: maxErr=" << maxHarmonicErr
+                      << " ct, octaveErrors=" << harmonicOctaveErrors << std::endl;
+            expectEquals(harmonicOctaveErrors, 0);
+        }
+
+        beginTest("Silence rejection, sub-threshold hiss, and fast step frequency transitions (§10)");
+        {
+            constexpr double sr = 48000.0;
+            tuner::OmniTuneEngine engine;
+            engine.prepare(sr);
+            const int warmup = engine.getRecommendedWarmupSamples();
+            const int total = warmup + engine.getAnalysisWindowSamples();
+
+            std::vector<float> silence(static_cast<size_t>(total), 0.0f);
+            expect(!engine.analyzeBuffer(silence.data(), total, warmup, 1.0 / 30.0).hasPitch);
+
+            const auto hiss = makeSine(440.0, sr, total, 0.0001f); // -80 dBFS
+            expect(!engine.analyzeBuffer(hiss.data(), total, warmup, 1.0 / 30.0).hasPitch);
+
+            // Step transition E2 -> A2 -> E4 must lock immediately within 1 frame
+            const auto sE2 = makeSine(82.4069, sr, total, 0.5f);
+            const auto sA2 = makeSine(110.0, sr, total, 0.5f);
+            const auto sE4 = makeSine(329.6276, sr, total, 0.5f);
+
+            const auto r1 = engine.analyzeBuffer(sE2.data(), total, warmup, 1.0 / 30.0);
+            const auto r2 = engine.analyzeBuffer(sA2.data(), total, warmup, 1.0 / 30.0);
+            const auto r3 = engine.analyzeBuffer(sE4.data(), total, warmup, 1.0 / 30.0);
+            expectEquals(r1.fullNoteName, juce::String("E2"));
+            expectEquals(r2.fullNoteName, juce::String("A2"));
+            expectEquals(r3.fullNoteName, juce::String("E4"));
+        }
+
+        beginTest("All 14+ tunings, per-string cent offsets, and real strobe phase behavior (§10.2, §10.4)");
+        {
+            const auto& tunings = tuner::getBuiltInTunings();
+            expect(tunings.size() >= 14);
+            expectEquals(tuner::findTuningByNameOrDefault("DADGAD").name, juce::String("DADGAD"));
+            expectEquals(tuner::findTuningByNameOrDefault("Drop C#").name, juce::String("Drop C#"));
+
+            tuner::StringTarget a4Offset { "A4", 69, 10.0 };
+            const double expectedHz = 440.0 * std::pow(2.0, 10.0 / 1200.0);
+            expectWithinAbsoluteError(tuner::computeStringTargetHz(a4Offset, 440.0), expectedHz, 1.0e-6);
+
+            // Strobe phase verification: exact pitch stops, sharp moves positive, flat moves negative
+            constexpr double sr = 48000.0;
+            tuner::OmniTuneEngine engine;
+            engine.prepare(sr);
+            const int warmup = engine.getRecommendedWarmupSamples();
+            const int total = warmup + engine.getAnalysisWindowSamples();
+
+            const auto exactA4 = makeSine(440.0, sr, total, 0.5f);
+            const auto r0 = engine.analyzeBuffer(exactA4.data(), total, warmup, 0.0);
+            const auto rExact = engine.analyzeBuffer(exactA4.data(), total, warmup, 0.05);
+            expect(std::abs(rExact.strobePhaseCycles - r0.strobePhaseCycles) < 0.01);
+
+            const auto sharpA4 = makeSine(445.0, sr, total, 0.5f);
+            const auto rSharp = engine.analyzeBuffer(sharpA4.data(), total, warmup, 0.05);
+            expect(rSharp.strobePhaseCycles > rExact.strobePhaseCycles);
+        }
+
+        beginTest("AudioEngine lock-free DI ring buffer + Tuner Mute + OmniTune poll integration");
+        {
+            AudioEngine audioEngine;
+            audioEngine.setEmergencyMute(false);
+            audioEngine.setTunerMute(true); // Output must stay silent while DI feeds OmniTune!
+            audioEngine.setOutputGainLinear(0.5f);
+
+            constexpr double sr = 48000.0;
+            const auto diSig = makeSine(440.0, sr, 8192, 0.5f);
+            std::vector<float> outL(256, 1.0f);
+            std::vector<float> outR(256, 1.0f);
+
+            for (int offset = 0; offset + 256 <= 8192; offset += 256)
+            {
+                audioEngine.processSyntheticBlockForTest(diSig.data() + offset, outL.data(), outR.data(), 256);
+                expectWithinAbsoluteError(outL[128], 0.0f, 1.0e-6f);
+                expectWithinAbsoluteError(outR[128], 0.0f, 1.0e-6f);
+            }
+
+            tuner::OmniTuneEngine tunerEngine;
+            tunerEngine.prepare(sr);
+            const auto polled = tunerEngine.pollFromAudioEngine(audioEngine, 1.0 / 30.0);
+            expect(polled.hasPitch);
+            expectEquals(polled.fullNoteName, juce::String("A4"));
+            expect(std::abs(math::frequencyToCents(polled.measuredHz, 440.0)) <= 1.0);
+        }
+    }
+};
+
 static AudioMathTests gAudioMathTests;
 static RecoveryJournalTests gRecoveryJournalTests;
 static AmpliTubeLocatorTests gAmpliTubeLocatorTests;
@@ -600,4 +831,5 @@ static ScanWorkerSubprocessTests gScanWorkerSubprocessTests;
 static SceneManagerTests gSceneManagerTests;
 static PresetBackupTests gPresetBackupTests;
 static AppSettingsTests gAppSettingsTests;
+static OmniTuneQuantitativeTests gOmniTuneQuantitativeTests;
 } // namespace omnitube::tests

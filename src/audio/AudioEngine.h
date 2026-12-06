@@ -5,6 +5,7 @@
 #include <juce_audio_basics/juce_audio_basics.h>
 #include <juce_audio_devices/juce_audio_devices.h>
 
+#include <array>
 #include <atomic>
 #include <cstdint>
 #include <memory>
@@ -86,6 +87,16 @@ public:
     void setEmergencyMute(bool shouldMute) noexcept;
     [[nodiscard]] bool isEmergencyMuted() const noexcept;
 
+    void setTunerMute(bool shouldMute) noexcept;
+    [[nodiscard]] bool isTunerMuteActive() const noexcept;
+
+    // Safe reference tone generator (capped at -18.4 dBFS linear 0.12f, gated by emergencyMute)
+    void setReferenceTone(bool enabled, double frequencyHz, float gainLinear = 0.08f) noexcept;
+    [[nodiscard]] bool isReferenceToneEnabled() const noexcept;
+
+    // Wait-free read of the most recent raw clean DI samples for OmniTune / analysis (never blocks RT audio)
+    [[nodiscard]] bool copyRecentDiSamples(float* destBuffer, int numSamples, double& outSampleRate) const noexcept;
+
     void setInputGainLinear(float gain) noexcept;
     [[nodiscard]] float getInputGainLinear() const noexcept;
 
@@ -139,11 +150,25 @@ private:
 
     // Real-time parameters (written on Message Thread, read on Audio Thread)
     std::atomic<bool> emergencyMuted { true };
+    std::atomic<bool> tunerMuted { false };
     std::atomic<bool> transitionMuted { false };
     std::atomic<bool> softwareMonitoringEnabled { true };
     std::atomic<bool> pluginBypassed { false };
     std::atomic<float> targetInputGain { 1.0f };
     std::atomic<float> targetOutputGain { 0.25f }; // Prudent -12 dBFS initial level
+
+    // Safe reference tone oscillator state
+    std::atomic<bool> referenceToneEnabled { false };
+    std::atomic<double> referenceToneFrequencyHz { 440.0 };
+    std::atomic<float> referenceToneGainLinear { 0.08f };
+    double referenceTonePhase = 0.0;
+    juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> smoothedRefToneGain;
+
+    // Wait-free DI ring buffer (power-of-two capacity, single producer RT thread -> single reader UI/Tuner)
+    static constexpr size_t kDiRingCapacity = 65536;
+    std::array<float, kDiRingCapacity> diRingBuffer {};
+    std::atomic<std::uint64_t> diRingWriteCount { 0 };
+    std::atomic<double> atomicSampleRate { 48000.0 };
 
     // Audio-thread-only smoothers (prepared outside callback, zero allocations in RT path)
     juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> smoothedInputGain;

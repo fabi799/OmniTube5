@@ -73,13 +73,25 @@ add_library(omnitube_core STATIC
     src/amplitube/Vst3PluginHost.cpp
     src/scenes/SceneManager.h
     src/scenes/SceneManager.cpp
+    src/tuner/TuningDefinitions.h
+    src/tuner/TuningDefinitions.cpp
+    src/tuner/OmniTuneEngine.h
+    src/tuner/OmniTuneEngine.cpp
     src/audio/AudioEngine.h
     src/audio/AudioEngine.cpp
+    third_party/pitch-detector-tuner/PitchDetector.h
+    third_party/pitch-detector-tuner/WindowedCorrelation.h
+    third_party/pitch-detector-tuner/SignalConditioner.h
+    third_party/pitch-detector-tuner/YinPitchDetector.h
+    third_party/pitch-detector-tuner/YinPitchDetector.cpp
+    third_party/pitch-detector-tuner/MpmPitchDetector.h
+    third_party/pitch-detector-tuner/MpmPitchDetector.cpp
 )
 
 target_include_directories(omnitube_core
     PUBLIC
         "${CMAKE_CURRENT_SOURCE_DIR}/src"
+        "${CMAKE_CURRENT_SOURCE_DIR}/third_party/pitch-detector-tuner"
         "${CMAKE_CURRENT_BINARY_DIR}/generated"
 )
 
@@ -135,6 +147,8 @@ add_executable(OmniTube5 WIN32
     src/ui/MainWindow.cpp
     src/ui/MySoundsComponent.h
     src/ui/MySoundsComponent.cpp
+    src/ui/OmniTuneComponent.h
+    src/ui/OmniTuneComponent.cpp
     src/ui/PluginEditorWindow.h
     src/ui/PluginEditorWindow.cpp
     "${CMAKE_CURRENT_BINARY_DIR}/generated/OmniTube5.rc"
