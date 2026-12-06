@@ -2,14 +2,14 @@
 
 - **Fecha de última actualización**: 2026-12-06
 - **Versión del proyecto**: `0.1.0-dev` (definida en `VERSION`)
-- **Rama y último commit relevante**: `main` (último commit previo `435b03d`; commit de verificación `OMNI-001`/`OMNI-002` y sincronización con `fabi799/OmniTube5` en curso)
+- **Rama y último commit relevante**: `main` sincronizada con remoto privado `origin` (`https://github.com/fabi799/OmniTube5.git`, `isPrivate: true`); último commit de código verificado `2fbd4cd`
 - **Fase activa**: Transición de Fase 0 (VERIFIED) a Fase 1/2 (`OMNI-010` / `OMNI-020`)
-- **Tarea actualmente en desarrollo**: `OMNI-003` (sincronización con repositorio privado `fabi799/OmniTube5`) y `OMNI-020` (integración AmpliTube VST3 + editor nativo)
+- **Tarea actualmente en desarrollo**: `OMNI-020` (integración AmpliTube VST3 en `AudioEngine` + editor nativo + botón Standalone + `ScanWorker`)
 - **Estado exacto de tareas**:
   - `OMNI-000`: **VERIFIED**
   - `OMNI-001`: **VERIFIED** (`ADR-0001 ACCEPTED`, PoC real contra `AmpliTube 5.vst3` v5.10.9 en verde)
   - `OMNI-002`: **VERIFIED** (Debug WASAPI + Release ASIO compilados, `OmniTube5Tests` 9/9 PASS en Debug y Release, paquete portable ZIP + SHA-256 generado)
-  - `OMNI-003`: **IN_PROGRESS** (`gh` autenticado como `fabi799`; pendiente crear/vincular repo privado y push)
+  - `OMNI-003`: **VERIFIED (remoto privado)** — `fabi799/OmniTube5` creado (`isPrivate: true`) y `main` sincronizada; workflow CI `.github/workflows/ci.yml` pendiente de fijar SHAs completos
   - `OMNI-010`: **IMPLEMENTED** (`AudioEngine` compilado con WASAPI y ASIO; falta prueba física con Behringer UMC204HD)
   - `OMNI-020`: **IN_PROGRESS** (`Vst3PluginHost` probado contra `AmpliTube 5.vst3` real; falta integrar editor nativo en GUI, `ScanWorker` y botón Standalone)
 - **Archivos modificados/añadidos en este hito**:

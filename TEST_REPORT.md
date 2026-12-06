@@ -31,6 +31,7 @@ Registro real de comprobaciones, compilaciones y pruebas ejecutadas. Ningún res
 | 2026-12-06 | `powershell -ExecutionPolicy Bypass -File .\scripts\test.ps1 -Config Release` | Suite automatizada Release (`OMNI-002`) | **PASS** | `9 test suites, 0 failures` en `0.23 s`. |
 | 2026-12-06 | `powershell -ExecutionPolicy Bypass -File .\scripts\package.ps1 -Config Release -Channel development` | Empaquetado portable ZIP + SHA-256 | **PASS** | Generado `OmniTube5-0.1.0-dev-win-x64-portable.zip` + `SHA256SUMS.txt`. |
 | 2026-12-06 | `.\build\Release\OmniTube5Vst3Probe.exe` (fuera de sandbox) | PoC real con `AmpliTube 5.vst3` v5.10.9 (`OMNI-001` / `OMNI-020`) | **PASS** | Descubierto `AmpliTube 5` (`IK Multimedia`, `5.10.9`), instanciado `1/2` @ 48 kHz / 256 muestras, latencia `7` muestras, `0` programas VST3, `2097` parámetros, DI 440 Hz finita (`avgRMS=-87.88 dBFS`), estado opaco `13752` bytes (`SHA-256 b6f6c115...`) validado en `RecoveryJournal`, descarga limpia y restauración en instancia #2 con `deltaRMS=0.00 dB`. |
+| 2026-12-06 | `gh repo create fabi799/OmniTube5 --private` + `gh repo view` + `git push -u origin main` | Sincronización repositorio privado GitHub (`OMNI-003`) | **PASS** | Verificado `nameWithOwner=fabi799/OmniTube5`, `isPrivate=true`, `origin` push URL exacta y 0 archivos de `references/`, `build/` o `dist/` versionados. |
 
 ## Pruebas pendientes (NO verificadas todavía)
 
