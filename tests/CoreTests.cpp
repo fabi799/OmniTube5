@@ -20,10 +20,13 @@
 #include "tuner/TuningDefinitions.h"
 #include "updater/UpdateManager.h"
 #include "omnitabs/LocalAudioAligner.h"
+#include "omnitabs/BulkLibraryImporter.h"
 #include "omnitabs/ScoreImporter.h"
 #include "omnitabs/SongLibrary.h"
+#include "omnitabs/SoundFontManager.h"
 #include "omnitabs/SyncMap.h"
 #include "omnitabs/TabSearchProviders.h"
+#include "omnitabs/TrackMixerModel.h"
 #include "omnitabs/TransportCoordinator.h"
 
 #include <juce_audio_formats/juce_audio_formats.h>
@@ -2638,5 +2641,336 @@ static OmniTabsScoreImporterTests gOmniTabsScoreImporterTests;
 static OmniTabsSyncMapTests gOmniTabsSyncMapTests;
 static OmniTabsSongLibraryTests gOmniTabsSongLibraryTests;
 static OmniTabsTransportAndProvidersTests gOmniTabsTransportAndProvidersTests;
+class OmniTabsSoundFontManagerTests final : public juce::UnitTest
+{
+public:
+    OmniTabsSoundFontManagerTests() : juce::UnitTest("OmniTabsSoundFontManagerTests") {}
+
+    void runTest() override
+    {
+        beginTest("RIFF/sfbk validation, local import, persistence and safe fallback");
+        const auto root = juce::File::getSpecialLocation(juce::File::tempDirectory)
+                              .getChildFile("omnitube5_test_sfmgr_" + juce::Uuid().toString());
+        AppPaths paths(root);
+        expect(paths.ensureUserDirectoriesExist());
+
+        // Helper to build a minimal valid RIFF/sfbk file with 1 preset + 1 sample
+        auto makeMinimalSf = [](const juce::File& f) -> bool
+        {
+            juce::MemoryBlock mb;
+            auto appendU32 = [&](uint32_t v) { mb.append(&v, 4); };
+            mb.append("RIFF", 4);
+            appendU32(4 + 8 + 4 + 8 + 76 + 8 + 92);
+            mb.append("sfbk", 4);
+            mb.append("LIST", 4);
+            appendU32(4 + 8 + 76 + 8 + 92);
+            mb.append("pdta", 4);
+            mb.append("phdr", 4);
+            appendU32(76); // 2 records -> 1 preset + EOP
+            std::vector<uint8_t> z1(76, 0);
+            mb.append(z1.data(), z1.size());
+            mb.append("shdr", 4);
+            appendU32(92); // 2 records -> 1 sample + EOS
+            std::vector<uint8_t> z2(92, 0);
+            mb.append(z2.data(), z2.size());
+            return f.replaceWithData(mb.getData(), mb.getSize());
+        };
+
+        const auto assetsDir = root.getChildFile("omnitabs_assets");
+        const auto sfDir = assetsDir.getChildFile("vendor").getChildFile("soundfont");
+        expect(sfDir.createDirectory());
+        expect(makeMinimalSf(sfDir.getChildFile("sonivox.sf2")));
+        expect(makeMinimalSf(sfDir.getChildFile("FluidR3Mono_GM.sf3")));
+
+        // Corrupt file must be rejected
+        const auto badSf = root.getChildFile("corrupt.sf2");
+        expect(badSf.replaceWithText("NOT_A_RIFF_SOUNDFONT_AT_ALL"));
+        int p = 0, s = 0;
+        juce::String err;
+        expect(!omnitabs::SoundFontManager::inspectSoundFontHeader(badSf, p, s, err));
+
+        // Manager picks best available built-in (fluidr3mono over sonivox when ms_basic absent)
+        omnitabs::SoundFontManager mgr(paths, assetsDir);
+        expectEquals(mgr.getActiveSoundFontId(), juce::String("fluidr3mono"));
+
+        // Import valid local user SF2
+        const auto userSf = root.getChildFile("MyGuitarBank.sf2");
+        expect(makeMinimalSf(userSf));
+        const auto imp = mgr.importLocalSoundFont(userSf);
+        expect(imp.ok, imp.errorMessage);
+        expectEquals(imp.descriptor.presetCount, 1);
+        expectEquals(imp.descriptor.sampleCount, 1);
+        expect(mgr.getActiveSoundFontId().startsWith("user_"));
+
+        // Persistence across reload + safe fallback
+        omnitabs::SoundFontManager mgr2(paths, assetsDir);
+        expectEquals(mgr2.getActiveSoundFontId(), mgr.getActiveSoundFontId());
+        expect(mgr2.fallbackToSafeOfflineBank());
+        expect(mgr2.getActiveSoundFontId() == "fluidr3mono" || mgr2.getActiveSoundFontId() == "sonivox");
+
+        (void) root.deleteRecursively();
+    }
+};
+
+class OmniTabsTrackMixerTests final : public juce::UnitTest
+{
+public:
+    OmniTabsTrackMixerTests() : juce::UnitTest("OmniTabsTrackMixerTests") {}
+
+    void runTest() override
+    {
+        beginTest("4-track quartet Mute/Solo/Multi-Solo/Mute+Solo precedence, presets & persistence");
+        omnitabs::TrackMixerModel mixer;
+        mixer.setTracks({
+            { "", 0, "Lead Guitar",   "", 30, 0, 1, false, false, false, 1.0, -1 },
+            { "", 1, "Rhythm Guitar", "", 29, 2, 3, false, false, false, 1.0, -1 },
+            { "", 2, "Electric Bass", "", 33, 4, 5, false, false, false, 1.0, -1 },
+            { "", 3, "Drum Kit",      "",  0, 9, 9, true,  false, false, 1.0, -1 }
+        });
+
+        // Initially all 4 audible
+        for (int i = 0; i < 4; ++i) expect(mixer.isTrackEffectivelyAudible(i));
+
+        // Mute track 0 -> only track 0 silent
+        mixer.setTrackMute(0, true);
+        expect(!mixer.isTrackEffectivelyAudible(0));
+        expect(mixer.isTrackEffectivelyAudible(1));
+
+        // Solo track 2 -> only track 2 audible; track 0 stays muted
+        mixer.setTrackSolo(2, true);
+        expect(!mixer.isTrackEffectivelyAudible(0));
+        expect(!mixer.isTrackEffectivelyAudible(1));
+        expect(mixer.isTrackEffectivelyAudible(2));
+        expect(!mixer.isTrackEffectivelyAudible(3));
+
+        // Multi-solo: add track 3 -> tracks 2 & 3 audible
+        mixer.setTrackSolo(3, true);
+        expect(mixer.isTrackEffectivelyAudible(2));
+        expect(mixer.isTrackEffectivelyAudible(3));
+
+        // Mute+Solo precedence (matches TinySoundFont.ts L206): muting soloed track 2 silences it
+        mixer.setTrackMute(2, true);
+        expect(!mixer.isTrackEffectivelyAudible(2));
+        expect(mixer.isTrackEffectivelyAudible(3));
+
+        // Un-soloing tracks 2 & 3 MUST preserve prior mutes on tracks 0 & 2!
+        mixer.setTrackSolo(2, false);
+        mixer.setTrackSolo(3, false);
+        expect(!mixer.isTrackEffectivelyAudible(0));
+        expect(mixer.isTrackEffectivelyAudible(1));
+        expect(!mixer.isTrackEffectivelyAudible(2));
+        expect(mixer.isTrackEffectivelyAudible(3));
+
+        // Volume zero & clamp
+        mixer.setTrackVolume(1, 0.0);
+        expect(!mixer.isTrackEffectivelyAudible(1));
+        mixer.setTrackVolume(1, 5.0);
+        expectWithinAbsoluteError(mixer.getTracks()[1].volume, 1.5, 0.001);
+
+        // Quick presets: restoreAll, muteLeadGuitars, soloAccompaniment
+        expect(mixer.restoreAll().applied);
+        for (int i = 0; i < 4; ++i) expect(mixer.isTrackEffectivelyAudible(i));
+
+        const auto noLead = mixer.muteLeadGuitars();
+        expect(noLead.applied && noLead.affectedTrackCount == 1);
+        expect(!mixer.isTrackEffectivelyAudible(0));
+        expect(mixer.isTrackEffectivelyAudible(1));
+        expect(mixer.isTrackEffectivelyAudible(2));
+        expect(mixer.isTrackEffectivelyAudible(3));
+
+        const auto accomp = mixer.soloAccompaniment();
+        expect(accomp.applied && accomp.affectedTrackCount >= 2);
+        expect(!mixer.isTrackEffectivelyAudible(0));
+        expect(mixer.isTrackEffectivelyAudible(2));
+        expect(mixer.isTrackEffectivelyAudible(3));
+
+        // Persistence & safe restore when track count changes
+        const auto root = juce::File::getSpecialLocation(juce::File::tempDirectory)
+                              .getChildFile("omnitube5_test_mixer_" + juce::Uuid().toString());
+        AppPaths paths(root);
+        expect(paths.ensureUserDirectoriesExist());
+        expect(omnitabs::TrackMixerModel::saveForSong(paths, "song_quartet", mixer));
+
+        omnitabs::TrackMixerModel restored;
+        restored.setTracks({
+            { "", 0, "Lead Guitar",   "", 30, 0, 1, false, false, false, 1.0, -1 },
+            { "", 1, "Electric Bass", "", 33, 4, 5, false, false, false, 1.0, -1 }
+        });
+        expect(omnitabs::TrackMixerModel::loadAndApplyForSong(paths, "song_quartet", restored));
+        expect(restored.getTracks()[0].muted);
+        (void) root.deleteRecursively();
+    }
+};
+
+class OmniTabsBulkImportAndBenchmarkTests final : public juce::UnitTest
+{
+public:
+    OmniTabsBulkImportAndBenchmarkTests() : juce::UnitTest("OmniTabsBulkImportAndBenchmarkTests") {}
+
+    void runTest() override
+    {
+        beginTest("Bulk folder, Zip Slip/exe guard, v1->v2 migration, relocate, manifest, queue & 10/100/1000 benchmark");
+        const auto root = juce::File::getSpecialLocation(juce::File::tempDirectory)
+                              .getChildFile("omnitube5_test_bulk_" + juce::Uuid().toString());
+        AppPaths paths(root.getChildFile("appdata"));
+        expect(paths.ensureUserDirectoriesExist());
+
+        auto makeXml = [](const juce::String& title, const juce::String& artist, int salt)
+        {
+            return juce::String::fromUTF8(
+                "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+                "<score-partwise version=\"4.0\"><work><work-title>") + title
+                + "</work-title></work><identification><creator type=\"composer\">" + artist
+                + "</creator></identification><part-list><score-part id=\"P1\"><part-name>Guitar</part-name></score-part></part-list>"
+                + "<part id=\"P1\"><measure number=\"1\"><direction><sound tempo=\"" + juce::String(90 + (salt % 60))
+                + "\"/></direction></measure></part></score-partwise>";
+        };
+
+        // 1. SongLibrary v1 -> v2 migration with automatic backup
+        {
+            const juce::String v1Json = "{\"schemaVersion\":1,\"entries\":[{\"id\":\"song_v1\",\"title\":\"Old V1\",\"artist\":\"Tester\",\"format\":\"musicxml\",\"managedScorePath\":\"x\",\"scoreSha256Hex\":\"abc\"}]}";
+            expect(paths.getOmniTabsDir().getChildFile("library.json").replaceWithText(v1Json));
+            omnitabs::SongLibrary migLib(paths);
+            expect(migLib.load());
+            expectEquals(static_cast<int>(migLib.getEntries().size()), 1);
+            expect(paths.getOmniTabsDir().getChildFile("library.schema1.bak.json").existsAsFile());
+        }
+
+        // 2. Folder import: Unicode, duplicates, variants, invalid file, cancellation
+        const auto colDir = root.getChildFile("collection");
+        expect(colDir.getChildFile(juce::String::fromUTF8("Álbum_Ñ")).createDirectory());
+        expect(colDir.getChildFile(juce::String::fromUTF8("Álbum_Ñ/Canción_1.musicxml")).replaceWithText(makeXml(juce::String::fromUTF8("Canción Uno"), "Banda", 1)));
+        expect(colDir.getChildFile("dup_copy.musicxml").replaceWithText(makeXml(juce::String::fromUTF8("Canción Uno"), "Banda", 1))); // exact SHA dup
+        expect(colDir.getChildFile("variant_live.musicxml").replaceWithText(makeXml(juce::String::fromUTF8("Canción Uno"), "Banda", 2))); // different arrangement
+        expect(colDir.getChildFile("corrupt.musicxml").replaceWithText("<not valid xml"));
+
+        omnitabs::SongLibrary lib(paths);
+        const auto dirSum = omnitabs::BulkLibraryImporter::importDirectory(lib, colDir, omnitabs::BulkImportMode::indexInPlace);
+        expectEquals(dirSum.importedCount, 2); // original + variant (dup skipped, corrupt error)
+        expectEquals(dirSum.duplicatesSkipped, 1);
+        expectEquals(dirSum.errorCount, 1);
+
+        // Incremental re-index skips unchanged files
+        const auto reindexSum = omnitabs::BulkLibraryImporter::importDirectory(lib, colDir, omnitabs::BulkImportMode::indexInPlace);
+        expectEquals(reindexSum.importedCount, 0);
+        expect(reindexSum.unchangedSkipped >= 2);
+
+        // Missing file detection + relocate preserving SyncMap
+        const auto firstSongId = lib.getEntries().front().id;
+        omnitabs::SyncMap sm;
+        sm.songId = firstSongId;
+        expect(sm.upsertPoint({ 0, 0.0, 0, 1200.0, omnitabs::SyncPointSource::manual, 1.0 }));
+        expect(lib.saveSyncMap(sm));
+
+        const auto movedFile = root.getChildFile("relocated_song.musicxml");
+        expect(juce::File(lib.getEntries().front().managedScorePath).moveFileTo(movedFile));
+        expect(lib.checkMissingFiles() >= 1);
+        juce::String relErr;
+        expect(lib.relocateScoreFile(firstSongId, movedFile, relErr), relErr);
+        expectEquals(lib.checkMissingFiles(), 0);
+        omnitabs::SyncMap restoredSm;
+        expect(lib.loadSyncMap(firstSongId, restoredSm));
+        expectEquals(static_cast<int>(restoredSm.getPoints().size()), 1);
+
+        // 3. Malicious ZIP collection: Zip Slip + .exe rejected, valid nested score accepted
+        const auto badZip = root.getChildFile("mixed_collection.zip");
+        {
+            juce::ZipFile::Builder zb;
+            const auto goodScore = root.getChildFile("nested_good.musicxml");
+            const auto evilExe = root.getChildFile("payload.exe");
+            expect(goodScore.replaceWithText(makeXml("Zip Valid Song", "Zip Artist", 7)));
+            expect(evilExe.replaceWithText("MZ_FAKE"));
+            zb.addFile(goodScore, 0, "Rock/nested_good.musicxml");
+            zb.addFile(evilExe, 0, "Rock/payload.exe");
+            zb.addFile(goodScore, 0, "../../zip_slip.musicxml");
+            if (auto out = badZip.createOutputStream())
+                zb.writeToStream(*out, nullptr);
+        }
+        const auto zipSum = omnitabs::BulkLibraryImporter::importZipCollection(lib, badZip);
+        expectEquals(zipSum.importedCount, 1);
+        expect(zipSum.errorCount >= 2); // Zip Slip + .exe both rejected
+
+        // 4. Manifest JSON/CSV export & Playlist queue import
+        const auto manJson = root.getChildFile("manifest.json");
+        const auto manCsv = root.getChildFile("manifest.csv");
+        expect(omnitabs::BulkLibraryImporter::exportManifestJson(lib, manJson));
+        expect(omnitabs::BulkLibraryImporter::exportManifestCsv(lib, manCsv));
+        expect(manCsv.loadFileAsString().contains("Zip Valid Song"));
+
+        const auto listTxt = root.getChildFile("setlist.txt");
+        expect(listTxt.replaceWithText("Zip Artist - Zip Valid Song\nMetallica - Master of Puppets\n"));
+        juce::String qMsg;
+        expectEquals(omnitabs::BulkLibraryImporter::importSongListToQueue(lib, listTxt, qMsg), 2);
+        expectEquals(static_cast<int>(lib.getQueue().size()), 2);
+        expect(lib.getQueue()[0].status == omnitabs::SongQueueStatus::matchedLocal);
+        expect(lib.getQueue()[1].status == omnitabs::SongQueueStatus::pendingTab);
+
+        // 5. Scale benchmark: 10, 100, and 1,000 synthetic MusicXML entries
+        for (int n : { 10, 100, 1000 })
+        {
+            const auto benchDir = root.getChildFile("bench_" + juce::String(n));
+            expect(benchDir.createDirectory());
+            for (int i = 0; i < n; ++i)
+            {
+                const auto f = benchDir.getChildFile("song_" + juce::String(i) + ".musicxml");
+                (void) f.replaceWithText(makeXml("BenchSong " + juce::String(i), "Artist " + juce::String(i % 25), i));
+            }
+            AppPaths bPaths(root.getChildFile("bench_data_" + juce::String(n)));
+            omnitabs::SongLibrary bLib(bPaths);
+            const auto sum = omnitabs::BulkLibraryImporter::importDirectory(bLib, benchDir, omnitabs::BulkImportMode::indexInPlace);
+            expectEquals(sum.importedCount, n);
+            const auto tSearch0 = std::chrono::steady_clock::now();
+            const auto hits = bLib.search("BenchSong 7");
+            const double searchMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tSearch0).count();
+            expect(!hits.empty());
+            std::cout << "  [OmniTabs Bulk Benchmark] N=" << n
+                      << " importMs=" << std::fixed << std::setprecision(1) << sum.elapsedMs
+                      << " searchMs=" << std::setprecision(2) << searchMs << "\n";
+        }
+
+        (void) root.deleteRecursively();
+    }
+};
+
+class OmniTabsSyncNoRegressionTests final : public juce::UnitTest
+{
+public:
+    OmniTabsSyncNoRegressionTests() : juce::UnitTest("OmniTabsSyncNoRegressionTests") {}
+
+    void runTest() override
+    {
+        beginTest("SyncMap + TransportCoordinator exact timestamps at start/mid/end, pause/resume, seek & loop");
+        omnitabs::SyncMap sm;
+        sm.songId = "song_sync_reg";
+        sm.defaultTempoBpm = 120.0;
+        sm.beatsPerBar = 4;
+        expect(sm.upsertPoint({ 0, 0.0, 0,   500.0, omnitabs::SyncPointSource::manual, 1.0 }));
+        expect(sm.upsertPoint({ 4, 0.0, 0,  8500.0, omnitabs::SyncPointSource::manual, 1.0 }));
+        expect(sm.upsertPoint({ 8, 0.0, 0, 16500.0, omnitabs::SyncPointSource::manual, 1.0 }));
+
+        // Start, middle, end bars exact
+        expectWithinAbsoluteError(sm.barCoordinateToMediaMs(0.0),   500.0, 0.01);
+        expectWithinAbsoluteError(sm.barCoordinateToMediaMs(2.0),  4500.0, 0.01);
+        expectWithinAbsoluteError(sm.barCoordinateToMediaMs(6.0), 12500.0, 0.01);
+        expectWithinAbsoluteError(sm.barCoordinateToMediaMs(8.0), 16500.0, 0.01);
+
+        // Pause / resume preserves position & seek returns exact bar time
+        omnitabs::TransportCoordinator tc;
+        const auto gen = tc.beginNewSession(omnitabs::SyncClockMode::localAudioNative, 1.0);
+        tc.setState(omnitabs::TransportState::playing);
+        double seekBack = -1.0;
+        expect(tc.onClockTimeUpdate(gen, 4500.0, sm, seekBack));
+        expectEquals(tc.getSnapshot().currentBarIndex, 2);
+        tc.setState(omnitabs::TransportState::paused);
+        expectEquals(tc.getSnapshot().currentBarIndex, 2);
+        tc.setState(omnitabs::TransportState::playing);
+        expectWithinAbsoluteError(tc.computeSeekMediaMsForBar(6.0, sm), 12500.0, 0.01);
+    }
+};
+
 static OmniTabsLocalAlignerTests gOmniTabsLocalAlignerTests;
+static OmniTabsSoundFontManagerTests gOmniTabsSoundFontManagerTests;
+static OmniTabsTrackMixerTests gOmniTabsTrackMixerTests;
+static OmniTabsBulkImportAndBenchmarkTests gOmniTabsBulkImportAndBenchmarkTests;
+static OmniTabsSyncNoRegressionTests gOmniTabsSyncNoRegressionTests;
 } // namespace omnitube::tests

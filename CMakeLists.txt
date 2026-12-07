@@ -127,6 +127,12 @@ add_library(omnitube_core STATIC
     src/omnitabs/TransportCoordinator.cpp
     src/omnitabs/LocalAudioAligner.h
     src/omnitabs/LocalAudioAligner.cpp
+    src/omnitabs/SoundFontManager.h
+    src/omnitabs/SoundFontManager.cpp
+    src/omnitabs/TrackMixerModel.h
+    src/omnitabs/TrackMixerModel.cpp
+    src/omnitabs/BulkLibraryImporter.h
+    src/omnitabs/BulkLibraryImporter.cpp
     src/audio/AudioEngine.h
     src/audio/AudioEngine.cpp
     third_party/pitch-detector-tuner/PitchDetector.h
@@ -267,8 +273,22 @@ add_custom_command(TARGET OmniTube5 POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${OMNITUBE_ALPHATAB_DIST_DIR}/font/Bravura-OFL.txt" "$<TARGET_FILE_DIR:OmniTube5>/omnitabs_assets/vendor/font/Bravura-OFL.txt"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${OMNITUBE_ALPHATAB_DIST_DIR}/soundfont/sonivox.sf2" "$<TARGET_FILE_DIR:OmniTube5>/omnitabs_assets/vendor/soundfont/sonivox.sf2"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${OMNITUBE_ALPHATAB_DIST_DIR}/soundfont/LICENSE" "$<TARGET_FILE_DIR:OmniTube5>/omnitabs_assets/vendor/soundfont/LICENSE"
-    COMMENT "Staging OmniTabs assets (alphaTab 1.9.0 + Bravura + sonivox.sf2)"
+    COMMENT "Staging OmniTabs assets (alphaTab 1.9.0 + Bravura + SoundFonts)"
 )
+
+if(OMNITUBE_SF_FLUIDR3 AND EXISTS "${OMNITUBE_SF_FLUIDR3}")
+    add_custom_command(TARGET OmniTube5 POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${OMNITUBE_SF_FLUIDR3}" "$<TARGET_FILE_DIR:OmniTube5>/omnitabs_assets/vendor/soundfont/FluidR3Mono_GM.sf3"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${OMNITUBE_SF_FLUIDR3_LICENSE}" "$<TARGET_FILE_DIR:OmniTube5>/omnitabs_assets/vendor/soundfont/FluidR3Mono_License.md"
+    )
+endif()
+
+if(OMNITUBE_SF_MSBASIC AND EXISTS "${OMNITUBE_SF_MSBASIC}")
+    add_custom_command(TARGET OmniTube5 POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${OMNITUBE_SF_MSBASIC}" "$<TARGET_FILE_DIR:OmniTube5>/omnitabs_assets/vendor/soundfont/MS_Basic.sf3"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${OMNITUBE_SF_MSBASIC_LICENSE}" "$<TARGET_FILE_DIR:OmniTube5>/omnitabs_assets/vendor/soundfont/MS_Basic_License.md"
+    )
+endif()
 
 # ---------------------------------------------------------------------------
 # OmniTube5ScanWorker — Isolated out-of-process VST3 plugin scanner (§8.2)

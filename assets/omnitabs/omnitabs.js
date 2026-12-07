@@ -15,6 +15,8 @@
   let currentZoom = 1.0;
   let currentSpeed = 1.0;
   let scoreLoaded = false;
+  let activeSoundFontId = "initial";
+  let sfLoadStartMs = 0;
 
   // Official YouTube IFrame API state
   let ytApiLoading = false;
@@ -71,6 +73,8 @@
       return;
     }
 
+    sfLoadStartMs = performance.now();
+
     const settings = {
       core: {
         useWorkers: false, // Runs reliably inside JUCE WebView2 virtual origin without worker CORS issues
@@ -85,22 +89,57 @@
         enablePlayer: true,
         enableCursor: true,
         enableUserInteraction: true,
-        soundFont: "./vendor/soundfont/sonivox.sf2",
+        // Load active SoundFont from C++ SoundFontManager (MS_Basic.sf3 / FluidR3Mono_GM.sf3 / sonivox.sf2 / user SF2/SF3)
+        soundFont: "./__active_soundfont?v=init",
         scrollElement: viewportEl
       }
     };
 
     api = new window.alphaTab.AlphaTabApi(hostEl, settings);
+    api.masterVolume = 0.85;
+
+    if (api.soundFontLoaded && typeof api.soundFontLoaded.on === "function") {
+      api.soundFontLoaded.on(() => {
+        const elapsedMs = Math.round(performance.now() - sfLoadStartMs);
+        emitToNative("soundFontStatus", {
+          ok: true,
+          bankId: activeSoundFontId,
+          loadTimeMs: elapsedMs,
+          sampleRate: (api.player && api.player.output && api.player.output.sampleRate) ? api.player.output.sampleRate : 44100
+        });
+      });
+    }
+
+    if (api.soundFontLoadFailed && typeof api.soundFontLoadFailed.on === "function") {
+      api.soundFontLoadFailed.on((err) => {
+        const msg = (err && err.message) ? err.message : String(err);
+        showBanner("Error cargando SoundFont: " + msg);
+        emitToNative("soundFontStatus", {
+          ok: false,
+          bankId: activeSoundFontId,
+          message: msg
+        });
+      });
+    }
 
     api.scoreLoaded.on((score) => {
       scoreLoaded = true;
       emptyEl.classList.add("hidden");
       showBanner("");
-      const tracks = (score.tracks || []).map((t, idx) => ({
-        index: idx,
-        name: t.name || ("Track " + (idx + 1)),
-        isPercussion: !!t.isPercussion
-      }));
+      const tracks = (score.tracks || []).map((t, idx) => {
+        const pi = t.playbackInfo || {};
+        const isPerc = !!t.isPercussion || pi.primaryChannel === 9;
+        return {
+          index: idx,
+          name: t.name || ("Track " + (idx + 1)),
+          shortName: t.shortName || "",
+          isPercussion: isPerc,
+          program: typeof pi.program === "number" ? pi.program : 0,
+          primaryChannel: typeof pi.primaryChannel === "number" ? pi.primaryChannel : idx,
+          secondaryChannel: typeof pi.secondaryChannel === "number" ? pi.secondaryChannel : idx,
+          volume: typeof pi.volume === "number" ? pi.volume : 15
+        };
+      });
       const masterBars = score.masterBars ? score.masterBars.length : 0;
       emitToNative("scoreLoaded", {
         title: score.title || "",
@@ -108,6 +147,7 @@
         album: score.album || "",
         tempo: score.tempo || 120,
         barCount: masterBars,
+        alphaTabVersion: "1.9.0",
         tracks
       });
     });
@@ -291,6 +331,27 @@
       }
     },
 
+    async loadSoundFontUrl(url, bankId) {
+      if (!api) return;
+      activeSoundFontId = bankId || "custom";
+      sfLoadStartMs = performance.now();
+      showBanner("Cargando banco de sonido (" + activeSoundFontId + ")...");
+      try {
+        const res = await fetch(url, { cache: "no-store" });
+        if (!res.ok) throw new Error("HTTP " + res.status);
+        const buf = await res.arrayBuffer();
+        if (typeof api.resetSoundFonts === "function") {
+          api.resetSoundFonts();
+        }
+        api.loadSoundFont(new Uint8Array(buf), false);
+        showBanner("");
+      } catch (err) {
+        const msg = err && err.message ? err.message : String(err);
+        showBanner("Error cargando SoundFont: " + msg);
+        emitToNative("soundFontStatus", { ok: false, bankId: activeSoundFontId, message: msg });
+      }
+    },
+
     loadScoreBase64(b64) {
       if (!api) return;
       try {
@@ -366,6 +427,41 @@
       if (!api || !api.score || !api.score.tracks) return;
       const idx = Math.max(0, Math.min(api.score.tracks.length - 1, Number(trackIndex) || 0));
       api.changeTrackSolo([api.score.tracks[idx]], !!solo);
+    },
+
+    setTrackVolume(trackIndex, volume) {
+      if (!api || !api.score || !api.score.tracks) return;
+      const idx = Math.max(0, Math.min(api.score.tracks.length - 1, Number(trackIndex) || 0));
+      const v = Math.max(0.0, Math.min(1.5, Number(volume)));
+      api.changeTrackVolume([api.score.tracks[idx]], v);
+    },
+
+    setMasterVolume(volume) {
+      if (!api) return;
+      api.masterVolume = Math.max(0.0, Math.min(1.5, Number(volume)));
+    },
+
+    applyFullMixState(mixJson) {
+      if (!api || !api.score || !api.score.tracks) return;
+      try {
+        const data = JSON.parse(mixJson || "{}");
+        if (typeof data.masterSynthVolume === "number") {
+          api.masterVolume = Math.max(0.0, Math.min(1.5, data.masterSynthVolume));
+        }
+        if (Array.isArray(data.tracks)) {
+          for (const t of data.tracks) {
+            const idx = Number(t.trackIndex);
+            if (idx >= 0 && idx < api.score.tracks.length) {
+              const track = api.score.tracks[idx];
+              api.changeTrackMute([track], !!t.muted);
+              api.changeTrackSolo([track], !!t.solo);
+              if (typeof t.volume === "number") {
+                api.changeTrackVolume([track], Math.max(0.0, Math.min(1.5, t.volume)));
+              }
+            }
+          }
+        }
+      } catch (_) {}
     },
 
     setLayout(layout) {

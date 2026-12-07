@@ -85,3 +85,53 @@ else()
     endif()
 endif()
 message(STATUS "OmniTube5: Using alphaTab 1.9.0 dist: ${OMNITUBE_ALPHATAB_DIST_DIR}")
+
+# ---------------------------------------------------------------------------
+# Verified MIT SoundFonts for OmniTabs (ADR-0005: FluidR3Mono_GM.sf3 + MS_Basic.sf3)
+# ---------------------------------------------------------------------------
+set(_omnitube_local_sf_dir "${CMAKE_CURRENT_SOURCE_DIR}/references/omnitabs/vendor/soundfonts")
+set(_omnitube_sf_cache_dir "${CMAKE_BINARY_DIR}/_deps/omnitabs_soundfonts")
+file(MAKE_DIRECTORY "${_omnitube_sf_cache_dir}")
+
+function(_omnitube_resolve_soundfont out_var filename url expected_sha256)
+    if(EXISTS "${_omnitube_local_sf_dir}/${filename}")
+        set(${out_var} "${_omnitube_local_sf_dir}/${filename}" PARENT_SCOPE)
+    elseif(EXISTS "${_omnitube_sf_cache_dir}/${filename}")
+        set(${out_var} "${_omnitube_sf_cache_dir}/${filename}" PARENT_SCOPE)
+    else()
+        message(STATUS "OmniTube5: Downloading pinned MIT SoundFont asset ${filename}...")
+        file(DOWNLOAD "${url}" "${_omnitube_sf_cache_dir}/${filename}"
+            EXPECTED_HASH SHA256=${expected_sha256}
+            TLS_VERIFY ON
+            STATUS _dl_status
+        )
+        list(GET _dl_status 0 _dl_code)
+        if(NOT _dl_code EQUAL 0)
+            message(WARNING "OmniTube5: Optional SoundFont ${filename} download failed (${_dl_status}); falling back to sonivox.sf2")
+            set(${out_var} "" PARENT_SCOPE)
+        else()
+            set(${out_var} "${_omnitube_sf_cache_dir}/${filename}" PARENT_SCOPE)
+        endif()
+    endif()
+endfunction()
+
+_omnitube_resolve_soundfont(OMNITUBE_SF_FLUIDR3
+    "FluidR3Mono_GM.sf3"
+    "https://raw.githubusercontent.com/musescore/MuseScore/main/share/sound/FluidR3Mono_GM.sf3"
+    "2aacd036d7058d40a371846ef2f5dc5f130d648ab3837fe2626591ba49a71254"
+)
+_omnitube_resolve_soundfont(OMNITUBE_SF_FLUIDR3_LICENSE
+    "FluidR3Mono_License.md"
+    "https://raw.githubusercontent.com/musescore/MuseScore/main/share/sound/FluidR3Mono_License.md"
+    "0fa7d85b3114adb91cebd42fe955e22df6b19917e9c8e19c401080c075975636"
+)
+_omnitube_resolve_soundfont(OMNITUBE_SF_MSBASIC
+    "MS_Basic.sf3"
+    "https://raw.githubusercontent.com/musescore/MuseScore/main/share/sound/MS%20Basic.sf3"
+    "5ea2375e8bd7d8e71def1036978c1621e85b66934169b6a2744b27b9b3c2d99c"
+)
+_omnitube_resolve_soundfont(OMNITUBE_SF_MSBASIC_LICENSE
+    "MS_Basic_License.md"
+    "https://raw.githubusercontent.com/musescore/MuseScore/main/share/sound/MS%20Basic_License.md"
+    "9486e6baeb3eb274cd3f0e131cf1bc50ac4b57f548791b1b6678def7988f19d4"
+)

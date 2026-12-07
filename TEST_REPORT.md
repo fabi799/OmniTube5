@@ -174,3 +174,20 @@ Registro real de comprobaciones, compilaciones y pruebas ejecutadas. Ningún res
 - **Validación visual sanitizada**: `.\dist\stable\OmniTube5.exe --capture-ui docs\screenshots\omnitabs --width 1920 --height 1080` -> 9 PNGs generados (`01_rig.png`..`09_omnitabs.png`); inspeccionadas `01_rig.png` y `09_omnitabs.png`, corregidos 2 guiones UTF-8 (`—`) y re-verificada `09_omnitabs.png`.
 - **Rendimiento Release ASIO (WebView2 diferido)**: `BootMs = 1839 ms`, `WorkingSet = 137.3 MB`, `PrivateRAM = 155.62 MB`, `IdleCpu = 0.38 %` (`375 ms` en 5 s).
 - **Empaquetado y prueba E2E aislada del instalador**: `scripts/package.ps1 -Config Release -Channel development` (`SHA-256 portable: 73aea18fa1ba433422acdacd6fda482b15727f96353009f1991efbd697eb6548`) + `scripts/install.ps1` en carpeta temporal aislada -> **PASS** (`OmniTube5.exe`, `alphaTab.min.js`, `Bravura.woff2`, `sonivox.sf2`, `omnitube_demo_riff.musicxml` verificados; `%LOCALAPPDATA%\OmniTube5\` intacto).
+
+
+## Ejecución 2026-12-07 — Refinamiento de OmniTabs (`OT-10`–`OT-15`, `ADR-0005`)
+
+- **Diagnóstico objetivo RIFF `sfbk`**:
+  - `sonivox.sf2`: `1.29 MB` (`1,351,896 B`), `132` presets, `182` muestras (`Apache-2.0`).
+  - `FluidR3Mono_GM.sf3`: `22.61 MB` (`23,712,790 B`), `197` presets, `1,186` muestras (`MIT`).
+  - `MS_Basic.sf3`: `48.90 MB` (`51,278,610 B`), `309` presets, `2,194` muestras (`MIT`).
+  - *(Valoración auditiva subjetiva marcada como pendiente de escucha humana en `dist/stable/OmniTube5.exe`.)*
+- **Tests Debug WASAPI (`OmniTube5Tests`)**: **64/64 suites PASS, 0 fallos (`7.62 s`)**.
+  - Benchmark masivo Debug: `N=10` (`22.7 ms` / `0.42 ms`), `N=100` (`183.1 ms` / `2.03 ms`), `N=1000` (`3351.2 ms` / `25.04 ms`).
+- **Tests Release ASIO (`OmniTube5Tests`)**: **64/64 suites PASS, 0 fallos (`3.14 s`)**.
+  - Benchmark masivo Release: `N=10` (`14.9 ms` / `0.03 ms`), `N=100` (`91.1 ms` / `0.41 ms`), `N=1000` (`667.1 ms` / `2.25 ms`).
+- **Regresión VST3 real (`OmniTube5Vst3Probe.exe`)**: **PASS** contra `AmpliTube 5.vst3` v5.10.9 (`13752` bytes, `deltaRMS = 0.00 dB`).
+- **Validación visual sanitizada (`1920×1080` y `2560×1440`)**: inspeccionadas `docs/screenshots/omnitabs_v2/1080p/09_omnitabs.png` y `1440p/09_omnitabs.png` sin recortes, solapamientos ni datos privados.
+- **Rendimiento Release ASIO**: `BootMs = 1583 ms`, `WorkingSet = 137.39 MB`, `PrivateRAM = 157.61 MB`, `IdleCpu = 0.27 %` (`265.6 ms` en 5 s).
+- **Empaquetado y prueba E2E aislada**: `SHA-256 portable: 736e3e06766313ca56d8a764eb41cc22b773868a11eb227257026b44ab711e43`; `E2E_INSTALL_V2: MS_Basic=True FluidR3Mono=True Sonivox=True Quartet=True`; `%LOCALAPPDATA%\OmniTube5\` intacto.

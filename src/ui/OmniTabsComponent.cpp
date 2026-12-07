@@ -42,32 +42,145 @@ juce::String jsQuoted(const juce::String& raw)
 }
 } // namespace
 
+// ---------------------------------------------------------------------------
+// Per-track mixer row widget (accessible by mouse & keyboard, non-color-only state)
+// ---------------------------------------------------------------------------
+class OmniTabsComponent::TrackMixerRow final : public juce::Component
+{
+public:
+    TrackMixerRow(const omnitabs::TrackMixState& initial, bool effectivelyAudible)
+        : trackIndex(initial.trackIndex),
+          audible(effectivelyAudible)
+    {
+        nameLabel.setText(initial.name, juce::dontSendNotification);
+        nameLabel.setFont(ds::uiFont(12.0f, true));
+        nameLabel.setColour(juce::Label::textColourId, audible ? ds::color::kTextPrimary : ds::color::kTextMuted);
+        addAndMakeVisible(nameLabel);
+
+        const auto badge = initial.instrumentName + " | Ch " + juce::String(initial.primaryChannel + 1)
+                         + (audible ? "" : " [SILENCIADA]");
+        instLabel.setText(badge, juce::dontSendNotification);
+        instLabel.setFont(ds::monoFont(10.0f));
+        instLabel.setColour(juce::Label::textColourId, ds::color::kTextMuted);
+        addAndMakeVisible(instLabel);
+
+        viewBtn.setButtonText("Ver");
+        viewBtn.setTooltip(juce::String::fromUTF8("Mostrar esta pista en la tablatura (independiente de Mute/Solo)"));
+        viewBtn.onClick = [this] { if (onViewClicked) onViewClicked(trackIndex); };
+        addAndMakeVisible(viewBtn);
+
+        muteBtn.setButtonText(initial.muted ? "[M]" : "M");
+        muteBtn.setClickingTogglesState(true);
+        muteBtn.setToggleState(initial.muted, juce::dontSendNotification);
+        muteBtn.setTooltip(juce::String::fromUTF8("Silenciar esta pista (Mute prevalece sobre Solo)"));
+        muteBtn.setColour(juce::TextButton::buttonOnColourId, ds::color::kErrorRed.darker(0.25f));
+        muteBtn.onClick = [this]
+        {
+            const bool m = muteBtn.getToggleState();
+            muteBtn.setButtonText(m ? "[M]" : "M");
+            if (onMuteToggled) onMuteToggled(trackIndex, m);
+        };
+        addAndMakeVisible(muteBtn);
+
+        soloBtn.setButtonText(initial.solo ? "[S]" : "S");
+        soloBtn.setClickingTogglesState(true);
+        soloBtn.setToggleState(initial.solo, juce::dontSendNotification);
+        soloBtn.setTooltip(juce::String::fromUTF8("Escuchar en Solo (admite múltiples pistas en Solo)"));
+        soloBtn.setColour(juce::TextButton::buttonOnColourId, ds::color::kAccentCopper.darker(0.15f));
+        soloBtn.onClick = [this]
+        {
+            const bool s = soloBtn.getToggleState();
+            soloBtn.setButtonText(s ? "[S]" : "S");
+            if (onSoloToggled) onSoloToggled(trackIndex, s);
+        };
+        addAndMakeVisible(soloBtn);
+
+        volSlider.setSliderStyle(juce::Slider::LinearHorizontal);
+        volSlider.setTextBoxStyle(juce::Slider::TextBoxRight, false, 44, 18);
+        volSlider.setRange(0.0, 150.0, 1.0);
+        volSlider.setTextValueSuffix("%");
+        volSlider.setValue(std::round(initial.volume * 100.0), juce::dontSendNotification);
+        volSlider.setWantsKeyboardFocus(true);
+        volSlider.setTooltip(juce::String::fromUTF8("Volumen de la pista (0% - 150%, accesible por teclado)"));
+        volSlider.onValueChange = [this]
+        {
+            if (onVolumeChanged) onVolumeChanged(trackIndex, volSlider.getValue() / 100.0);
+        };
+        addAndMakeVisible(volSlider);
+    }
+
+    void paint(juce::Graphics& g) override
+    {
+        auto b = getLocalBounds().reduced(1);
+        g.setColour(ds::color::kBgPanel);
+        g.fillRoundedRectangle(b.toFloat(), 3.0f);
+        g.setColour(audible ? ds::color::kBorderSubtle : ds::color::kErrorRed.withAlpha(0.35f));
+        g.drawRoundedRectangle(b.toFloat(), 3.0f, 1.0f);
+    }
+
+    void resized() override
+    {
+        auto r = getLocalBounds().reduced(6, 4);
+        auto top = r.removeFromTop(20);
+        soloBtn.setBounds(top.removeFromRight(32));
+        top.removeFromRight(3);
+        muteBtn.setBounds(top.removeFromRight(32));
+        top.removeFromRight(3);
+        viewBtn.setBounds(top.removeFromRight(34));
+        top.removeFromRight(4);
+        nameLabel.setBounds(top);
+
+        instLabel.setBounds(r.removeFromTop(14));
+        r.removeFromTop(2);
+        volSlider.setBounds(r);
+    }
+
+    std::function<void(int)> onViewClicked;
+    std::function<void(int, bool)> onMuteToggled;
+    std::function<void(int, bool)> onSoloToggled;
+    std::function<void(int, double)> onVolumeChanged;
+
+private:
+    int trackIndex = 0;
+    bool audible = true;
+    juce::Label nameLabel;
+    juce::Label instLabel;
+    juce::TextButton viewBtn;
+    juce::TextButton muteBtn;
+    juce::TextButton soloBtn;
+    juce::Slider volSlider;
+};
+
+// ---------------------------------------------------------------------------
+// OmniTabsComponent
+// ---------------------------------------------------------------------------
 OmniTabsComponent::OmniTabsComponent(const AppPaths& paths,
                                      AudioEngine& engine,
                                      SceneManager& scenes)
     : appPaths(paths),
       audioEngine(engine),
       sceneManager(scenes),
-      library(paths)
+      library(paths),
+      soundFontManager(paths, locateOmniTabsAssetsDir())
 {
     library.load();
 
     // Top bar
-    searchBox.setTextToShowWhenEmpty(juce::String::fromUTF8("Buscar canción en biblioteca o artista..."), ds::color::kTextMuted);
+    searchBox.setTextToShowWhenEmpty(juce::String::fromUTF8("Buscar canción, artista o cola..."), ds::color::kTextMuted);
     searchBox.onTextChange = [this] { refreshLibraryView(); };
     addAndMakeVisible(searchBox);
 
-    importTabButton.setButtonText("+ Importar Tab");
-    importTabButton.setTooltip(juce::String::fromUTF8("Importar archivo .gp, .gpx, .gp5, .gp4, .gp3, .musicxml, .xml o .mxl (original intacto)"));
-    importTabButton.onClick = [this] { importScoreViaChooser(); };
-    addAndMakeVisible(importTabButton);
-
-    loadDemoButton.setButtonText("Cargar Demo");
-    loadDemoButton.setTooltip(juce::String::fromUTF8("Cargar riff original multi-pista incluido (Lead Guitar + Bass)"));
-    loadDemoButton.onClick = [this] { loadDemoFixture(); };
+    loadDemoButton.setButtonText("Demo 2P");
+    loadDemoButton.setTooltip(juce::String::fromUTF8("Cargar riff demo original (2 pistas: Lead Guitar + Bass)"));
+    loadDemoButton.onClick = [this] { loadDemoFixture(false); };
     addAndMakeVisible(loadDemoButton);
 
-    trackBox.setTextWhenNothingSelected(juce::String::fromUTF8("Pista: —"));
+    loadQuartetButton.setButtonText("Demo 4P");
+    loadQuartetButton.setTooltip(juce::String::fromUTF8("Cargar cuarteto de prueba de mezclador (4 pistas: Lead + Rhythm + Bass + Drums)"));
+    loadQuartetButton.onClick = [this] { loadDemoFixture(true); };
+    addAndMakeVisible(loadQuartetButton);
+
+    trackBox.setTextWhenNothingSelected(juce::String::fromUTF8("Pista visible: —"));
     trackBox.onChange = [this]
     {
         const int idx = trackBox.getSelectedItemIndex();
@@ -128,26 +241,59 @@ OmniTabsComponent::OmniTabsComponent(const AppPaths& paths,
     };
     addAndMakeVisible(zoomInButton);
 
-    toggleSyncPanelButton.setButtonText("Sync / Fuente");
-    toggleSyncPanelButton.onClick = [this]
+    toggleRightPanelButton.setButtonText("Panel");
+    toggleRightPanelButton.setTooltip(juce::String::fromUTF8("Mostrar/ocultar panel derecho (Mezclador / Sonido / Sync)"));
+    toggleRightPanelButton.onClick = [this]
     {
         showRightPanel = !showRightPanel;
         resized();
     };
-    addAndMakeVisible(toggleSyncPanelButton);
+    addAndMakeVisible(toggleRightPanelButton);
 
-    // Left sidebar
+    // Left library sidebar + bulk import actions
     libraryHeaderLabel.setText("BIBLIOTECA OMNITABS", juce::dontSendNotification);
     libraryHeaderLabel.setFont(ds::monoFont(11.0f, true));
     libraryHeaderLabel.setColour(juce::Label::textColourId, ds::color::kAccentCopper);
     addAndMakeVisible(libraryHeaderLabel);
 
-    favoritesOnlyToggle.setButtonText("Solo favoritas");
-    favoritesOnlyToggle.onClick = [this] { refreshLibraryView(); };
-    addAndMakeVisible(favoritesOnlyToggle);
+    importFilesButton.setButtonText("+ Archivos");
+    importFilesButton.setTooltip(juce::String::fromUTF8("Importar uno o varios archivos .gp/.gpx/.gp5/.gp4/.gp3/.musicxml/.xml/.mxl"));
+    importFilesButton.onClick = [this] { importScoresViaChooser(); };
+    addAndMakeVisible(importFilesButton);
+
+    importFolderButton.setButtonText("Carpeta");
+    importFolderButton.setTooltip(juce::String::fromUTF8("Importar carpeta recursivamente (sin bucles symlink, incremental)"));
+    importFolderButton.onClick = [this] { importDirectoryViaChooser(omnitabs::BulkImportMode::copyToManagedLibrary); };
+    addAndMakeVisible(importFolderButton);
+
+    importZipButton.setButtonText("ZIP");
+    importZipButton.setTooltip(juce::String::fromUTF8("Importar colección ZIP de tablaturas (protección Zip Slip / ejecutables)"));
+    importZipButton.onClick = [this] { importZipViaChooser(); };
+    addAndMakeVisible(importZipButton);
+
+    moreLibraryButton.setButtonText(juce::String::fromUTF8("Más..."));
+    moreLibraryButton.setTooltip(juce::String::fromUTF8("Indexar in-place, Manifiestos JSON/CSV, Cola de listas, Carpetas vigiladas y Faltantes"));
+    moreLibraryButton.onClick = [this] { showBulkLibraryMoreMenu(); };
+    addAndMakeVisible(moreLibraryButton);
+
+    auto setupFilterBtn = [this](juce::TextButton& btn, const juce::String& txt, LibraryFilter f)
+    {
+        btn.setButtonText(txt);
+        btn.setClickingTogglesState(false);
+        btn.onClick = [this, f]
+        {
+            activeLibraryFilter = f;
+            refreshLibraryView();
+        };
+        addAndMakeVisible(btn);
+    };
+    setupFilterBtn(filterAllBtn, "Todas", LibraryFilter::all);
+    setupFilterBtn(filterFavBtn, "Favs", LibraryFilter::favorites);
+    setupFilterBtn(filterQueueBtn, "Cola", LibraryFilter::queue);
+    setupFilterBtn(filterMissingBtn, "Falt.", LibraryFilter::missing);
 
     libraryListBox.setModel(this);
-    libraryListBox.setRowHeight(42);
+    libraryListBox.setRowHeight(44);
     libraryListBox.setColour(juce::ListBox::backgroundColourId, ds::color::kBgPanel);
     libraryListBox.setColour(juce::ListBox::outlineColourId, ds::color::kBorderSubtle);
     libraryListBox.setOutlineThickness(1);
@@ -157,7 +303,7 @@ OmniTabsComponent::OmniTabsComponent(const AppPaths& paths,
     favSongButton.onClick = [this]
     {
         const int row = libraryListBox.getSelectedRow();
-        if (row >= 0 && row < static_cast<int>(filteredEntries.size()))
+        if (activeLibraryFilter != LibraryFilter::queue && row >= 0 && row < static_cast<int>(filteredEntries.size()))
         {
             library.toggleFavorite(filteredEntries[static_cast<size_t>(row)].id);
             refreshLibraryView();
@@ -166,10 +312,19 @@ OmniTabsComponent::OmniTabsComponent(const AppPaths& paths,
     addAndMakeVisible(favSongButton);
 
     removeSongButton.setButtonText("Quitar");
-    removeSongButton.setTooltip(juce::String::fromUTF8("Elimina la copia interna de OmniTabs; el archivo original del usuario nunca se borra."));
+    removeSongButton.setTooltip(juce::String::fromUTF8("Quita la entrada del catálogo; el archivo original del usuario nunca se borra."));
     removeSongButton.onClick = [this]
     {
         const int row = libraryListBox.getSelectedRow();
+        if (activeLibraryFilter == LibraryFilter::queue)
+        {
+            if (row >= 0 && row < static_cast<int>(filteredQueueEntries.size()))
+            {
+                library.removeQueueEntry(filteredQueueEntries[static_cast<size_t>(row)].id);
+                refreshLibraryView();
+            }
+            return;
+        }
         if (row >= 0 && row < static_cast<int>(filteredEntries.size()))
         {
             const auto id = filteredEntries[static_cast<size_t>(row)].id;
@@ -177,7 +332,7 @@ OmniTabsComponent::OmniTabsComponent(const AppPaths& paths,
             if (currentSong.has_value() && currentSong->id == id)
                 currentSong.reset();
             refreshLibraryView();
-            updateStatus(juce::String::fromUTF8("Canción eliminada de la biblioteca (original preservado)."));
+            updateStatus(juce::String::fromUTF8("Canción eliminada del catálogo (archivo original preservado)."));
         }
     };
     addAndMakeVisible(removeSongButton);
@@ -206,7 +361,163 @@ OmniTabsComponent::OmniTabsComponent(const AppPaths& paths,
     youtubeSearchLinkButton.onClick = [openExternal] { openExternal(2); };
     addAndMakeVisible(youtubeSearchLinkButton);
 
-    // Right Source & Sync panel
+    // Right panel tab buttons
+    rightTabMixerBtn.setButtonText("Mezclador");
+    rightTabMixerBtn.onClick = [this] { setRightPanelTab(RightPanelTab::mixer); };
+    addAndMakeVisible(rightTabMixerBtn);
+
+    rightTabSoundBtn.setButtonText("Sonido SF3");
+    rightTabSoundBtn.onClick = [this] { setRightPanelTab(RightPanelTab::soundfont); };
+    addAndMakeVisible(rightTabSoundBtn);
+
+    rightTabSyncBtn.setButtonText("Sync / Rig");
+    rightTabSyncBtn.onClick = [this] { setRightPanelTab(RightPanelTab::sync); };
+    addAndMakeVisible(rightTabSyncBtn);
+
+    // Right Tab 1: Real Per-Track Mixer
+    mixerModeBanner.setText(juce::String::fromUTF8("Modo Sintetizador MIDI: Mute, Solo y Volumen por pista en vivo (sin reiniciar)."), juce::dontSendNotification);
+    mixerModeBanner.setFont(ds::uiFont(11.0f));
+    mixerModeBanner.setColour(juce::Label::textColourId, ds::color::kTextSecondary);
+    addAndMakeVisible(mixerModeBanner);
+
+    masterSynthVolLabel.setText("Tab Master:", juce::dontSendNotification);
+    masterSynthVolLabel.setFont(ds::monoFont(10.5f, true));
+    addAndMakeVisible(masterSynthVolLabel);
+
+    masterSynthVolSlider.setSliderStyle(juce::Slider::LinearHorizontal);
+    masterSynthVolSlider.setTextBoxStyle(juce::Slider::TextBoxRight, false, 44, 20);
+    masterSynthVolSlider.setRange(0.0, 150.0, 1.0);
+    masterSynthVolSlider.setTextValueSuffix("%");
+    masterSynthVolSlider.setValue(85.0, juce::dontSendNotification);
+    masterSynthVolSlider.onValueChange = [this]
+    {
+        const double v = masterSynthVolSlider.getValue() / 100.0;
+        mixerModel.setMasterSynthVolume(v);
+        evalJs("window.OmniTabsBridge && window.OmniTabsBridge.setMasterVolume(" + juce::String(v, 3) + ");");
+        if (currentSong.has_value())
+            omnitabs::TrackMixerModel::saveForSong(appPaths, currentSong->id, mixerModel);
+    };
+    addAndMakeVisible(masterSynthVolSlider);
+
+    externalVolLabel.setText("Audio Ext:", juce::dontSendNotification);
+    externalVolLabel.setFont(ds::monoFont(10.5f, true));
+    addAndMakeVisible(externalVolLabel);
+
+    externalVolSlider.setSliderStyle(juce::Slider::LinearHorizontal);
+    externalVolSlider.setTextBoxStyle(juce::Slider::TextBoxRight, false, 44, 20);
+    externalVolSlider.setRange(0.0, 100.0, 1.0);
+    externalVolSlider.setTextValueSuffix("%");
+    externalVolSlider.setValue(70.0, juce::dontSendNotification);
+    externalVolSlider.setTooltip(juce::String::fromUTF8("Volumen independiente del audio local post-VST3 (no afecta a tu guitarra en AmpliTube)"));
+    externalVolSlider.onValueChange = [this]
+    {
+        audioEngine.getBackingTrackPlayer().setVolumeLinear(static_cast<float>(externalVolSlider.getValue() / 100.0));
+    };
+    addAndMakeVisible(externalVolSlider);
+
+    mixNoLeadBtn.setButtonText("Sin Guit.");
+    mixNoLeadBtn.setTooltip(juce::String::fromUTF8("Silencia pistas de guitarra principal identificadas"));
+    mixNoLeadBtn.onClick = [this]
+    {
+        const auto res = mixerModel.muteLeadGuitars();
+        updateStatus(res.summary);
+        rebuildMixerRows();
+        pushFullMixToWebAndSave();
+    };
+    addAndMakeVisible(mixNoLeadBtn);
+
+    mixSoloAccompBtn.setButtonText("Solo Acomp.");
+    mixSoloAccompBtn.setTooltip(juce::String::fromUTF8("Pone en Solo las pistas de bajo, batería y rítmica"));
+    mixSoloAccompBtn.onClick = [this]
+    {
+        const auto res = mixerModel.soloAccompaniment();
+        updateStatus(res.summary);
+        rebuildMixerRows();
+        pushFullMixToWebAndSave();
+    };
+    addAndMakeVisible(mixSoloAccompBtn);
+
+    mixMuteAllBtn.setButtonText("Mute Todas");
+    mixMuteAllBtn.onClick = [this]
+    {
+        const auto res = mixerModel.muteAll();
+        updateStatus(res.summary);
+        rebuildMixerRows();
+        pushFullMixToWebAndSave();
+    };
+    addAndMakeVisible(mixMuteAllBtn);
+
+    mixRestoreBtn.setButtonText("Restaurar");
+    mixRestoreBtn.onClick = [this]
+    {
+        const auto res = mixerModel.restoreAll();
+        updateStatus(res.summary);
+        rebuildMixerRows();
+        pushFullMixToWebAndSave();
+    };
+    addAndMakeVisible(mixRestoreBtn);
+
+    mixerViewport.setViewedComponent(&mixerListContainer, false);
+    mixerViewport.setScrollBarsShown(true, false);
+    addAndMakeVisible(mixerViewport);
+
+    // Right Tab 2: SoundFont Manager & Diagnostics
+    sfHeaderLabel.setText("BANCO DE SONIDO (SOUNDFONT SF2/SF3)", juce::dontSendNotification);
+    sfHeaderLabel.setFont(ds::monoFont(11.0f, true));
+    sfHeaderLabel.setColour(juce::Label::textColourId, ds::color::kAccentCopper);
+    addAndMakeVisible(sfHeaderLabel);
+
+    soundFontBox.onChange = [this]
+    {
+        const int idx = soundFontBox.getSelectedItemIndex();
+        const auto& cat = soundFontManager.getCatalog();
+        if (idx >= 0 && idx < static_cast<int>(cat.size()))
+        {
+            const auto& chosen = cat[static_cast<size_t>(idx)];
+            if (chosen.available && soundFontManager.setActiveSoundFontById(chosen.id))
+            {
+                ++soundFontNonce;
+                refreshSoundFontDiagnostics();
+                if (webPageReady && webView != nullptr)
+                {
+                    evalJs("window.OmniTabsBridge && window.OmniTabsBridge.loadSoundFontUrl('./__active_soundfont?v="
+                           + juce::String(soundFontNonce) + "', " + jsQuoted(chosen.id) + ");");
+                }
+                updateStatus("Cargando banco: " + chosen.displayName + "...");
+            }
+        }
+    };
+    addAndMakeVisible(soundFontBox);
+
+    importSfButton.setButtonText("Importar SF2/SF3...");
+    importSfButton.setTooltip(juce::String::fromUTF8("Importa un SoundFont local autorizado (.sf2 o .sf3, p. ej. FluidR3_GM.sf2 o GeneralUser-GS.sf2)"));
+    importSfButton.onClick = [this] { importLocalSoundFontViaChooser(); };
+    addAndMakeVisible(importSfButton);
+
+    fallbackSfButton.setButtonText("Modo Ligero");
+    fallbackSfButton.setTooltip(juce::String::fromUTF8("Cambiar al banco ligero offline sonivox.sf2 (1.29 MB)"));
+    fallbackSfButton.onClick = [this]
+    {
+        if (soundFontManager.setActiveSoundFontById("sonivox"))
+        {
+            ++soundFontNonce;
+            refreshSoundFontSelector();
+            refreshSoundFontDiagnostics();
+            if (webPageReady && webView != nullptr)
+                evalJs("window.OmniTabsBridge && window.OmniTabsBridge.loadSoundFontUrl('./__active_soundfont?v="
+                       + juce::String(soundFontNonce) + "', 'sonivox');");
+            updateStatus("Activado modo ligero offline (sonivox.sf2).");
+        }
+    };
+    addAndMakeVisible(fallbackSfButton);
+
+    sfDiagnosticsBox.setMultiLine(true);
+    sfDiagnosticsBox.setReadOnly(true);
+    sfDiagnosticsBox.setFont(ds::monoFont(11.0f));
+    sfDiagnosticsBox.setColour(juce::TextEditor::backgroundColourId, ds::color::kBgPanel);
+    addAndMakeVisible(sfDiagnosticsBox);
+
+    // Right Tab 3: Source, SyncMap & Rig Association
     sourceHeaderLabel.setText("FUENTE DE REPRODUCCION", juce::dontSendNotification);
     sourceHeaderLabel.setFont(ds::monoFont(11.0f, true));
     sourceHeaderLabel.setColour(juce::Label::textColourId, ds::color::kAccentCopper);
@@ -394,20 +705,25 @@ OmniTabsComponent::OmniTabsComponent(const AppPaths& paths,
     timeReadoutLabel.setColour(juce::Label::textColourId, ds::color::kTextPrimary);
     addAndMakeVisible(timeReadoutLabel);
 
-    statusLabel.setText(juce::String::fromUTF8("OmniTabs listo. Importa una tablatura (.gp/.gpx/.gp5/.musicxml) o carga el riff Demo."), juce::dontSendNotification);
+    statusLabel.setText(juce::String::fromUTF8("OmniTabs listo. Banco activo: ") + soundFontManager.getActiveSoundFont().displayName,
+                        juce::dontSendNotification);
     statusLabel.setFont(ds::uiFont(11.5f));
     statusLabel.setColour(juce::Label::textColourId, ds::color::kTextMuted);
     addAndMakeVisible(statusLabel);
 
+    refreshSoundFontSelector();
+    refreshSoundFontDiagnostics();
     refreshLibraryView();
     refreshSceneAssociations();
     refreshSyncPointsLabel();
+    setRightPanelTab(RightPanelTab::mixer);
 }
 
 OmniTabsComponent::~OmniTabsComponent()
 {
     stopTimer();
     cancelAlignmentIfRunning();
+    cancelBulkImportIfRunning();
     if (transport.getSnapshot().mode == omnitabs::SyncClockMode::localAudioNative)
         audioEngine.getBackingTrackPlayer().setPlaying(false);
 }
@@ -415,6 +731,9 @@ OmniTabsComponent::~OmniTabsComponent()
 void OmniTabsComponent::onModuleActivated(bool headlessCaptureMode)
 {
     moduleActive = true;
+    soundFontManager.setBundledAssetsDir(locateOmniTabsAssetsDir());
+    refreshSoundFontSelector();
+    refreshSoundFontDiagnostics();
     refreshSceneAssociations();
     if (!headlessCaptureMode)
         ensureWebViewCreated();
@@ -483,11 +802,9 @@ std::optional<juce::WebBrowserComponent::Resource> OmniTabsComponent::handleWebR
     if (cleanPath.isEmpty())
         cleanPath = "index.html";
 
-    // Strict path traversal guard
     if (cleanPath.contains("..") || cleanPath.contains(":") || cleanPath.startsWithChar('\\'))
         return std::nullopt;
 
-    // Serve the active score directly as raw binary (zero Base64 overhead or atob encoding issues)
     if (cleanPath == "__active_score")
     {
         std::vector<std::byte> copy;
@@ -498,6 +815,24 @@ std::optional<juce::WebBrowserComponent::Resource> OmniTabsComponent::handleWebR
         if (copy.empty())
             return std::nullopt;
         return juce::WebBrowserComponent::Resource { std::move(copy), "application/octet-stream" };
+    }
+
+    if (cleanPath == "__active_soundfont")
+    {
+        const auto activeSf = soundFontManager.getActiveSoundFont();
+        juce::File sfFile = activeSf.file;
+        if (!sfFile.existsAsFile())
+            sfFile = locateOmniTabsAssetsDir().getChildFile("vendor").getChildFile("soundfont").getChildFile("sonivox.sf2");
+
+        juce::MemoryBlock mb;
+        if (!sfFile.existsAsFile() || !sfFile.loadFileAsData(mb))
+            return std::nullopt;
+
+        std::vector<std::byte> bytes(mb.getSize());
+        if (mb.getSize() > 0)
+            std::memcpy(bytes.data(), mb.getData(), mb.getSize());
+
+        return juce::WebBrowserComponent::Resource { std::move(bytes), "application/octet-stream" };
     }
 
     const auto rootDir = locateOmniTabsAssetsDir();
@@ -534,27 +869,83 @@ void OmniTabsComponent::handleWebEvent(const juce::var& payload)
         }
         else if (!currentSong.has_value())
         {
-            loadDemoFixture();
+            loadDemoFixture(true);
         }
+    }
+    else if (type == "soundFontStatus")
+    {
+        const bool ok = static_cast<bool>(obj->getProperty("ok"));
+        if (ok)
+        {
+            lastSfLoadTimeMs = static_cast<int>(obj->getProperty("loadTimeMs"));
+            const int sr = static_cast<int>(obj->getProperty("sampleRate"));
+            if (sr >= 8000) lastSynthSampleRate = sr;
+            lastSfLoadStatus = "CARGADO OK (" + juce::String(lastSfLoadTimeMs) + " ms @ " + juce::String(lastSynthSampleRate) + " Hz)";
+            updateStatus("SoundFont listo: " + soundFontManager.getActiveSoundFont().displayName
+                         + " (" + juce::String(lastSfLoadTimeMs) + " ms)");
+        }
+        else
+        {
+            const auto err = obj->getProperty("message").toString();
+            lastSfLoadStatus = "ERROR: " + err + " -> Fallback offline";
+            if (soundFontManager.getActiveSoundFontId() != "sonivox" && soundFontManager.fallbackToSafeOfflineBank())
+            {
+                ++soundFontNonce;
+                refreshSoundFontSelector();
+                evalJs("window.OmniTabsBridge && window.OmniTabsBridge.loadSoundFontUrl('./__active_soundfont?v="
+                       + juce::String(soundFontNonce) + "', " + jsQuoted(soundFontManager.getActiveSoundFontId()) + ");");
+            }
+            updateStatus("Fallo SoundFont (" + err + "). Aplicado fallback seguro.");
+        }
+        refreshSoundFontDiagnostics();
     }
     else if (type == "scoreLoaded")
     {
         trackBox.clear(juce::dontSendNotification);
+        std::vector<omnitabs::TrackMixState> newTracks;
         if (auto* tracks = obj->getProperty("tracks").getArray())
         {
             int id = 1;
+            int idx = 0;
             for (const auto& t : *tracks)
             {
                 if (auto* to = t.getDynamicObject())
-                    trackBox.addItem(to->getProperty("name").toString(), id++);
+                {
+                    const auto tName = to->getProperty("name").toString();
+                    trackBox.addItem(tName, id++);
+
+                    omnitabs::TrackMixState ts;
+                    ts.trackIndex = idx;
+                    ts.name = tName;
+                    ts.stableTrackId = omnitabs::TrackMixerModel::makeStableTrackId(idx, tName);
+                    ts.isPercussion = static_cast<bool>(to->getProperty("isPercussion"));
+                    ts.gmProgram = static_cast<int>(to->getProperty("program"));
+                    ts.primaryChannel = static_cast<int>(to->getProperty("primaryChannel"));
+                    ts.secondaryChannel = static_cast<int>(to->getProperty("secondaryChannel"));
+                    ts.instrumentName = omnitabs::TrackMixerModel::gmProgramLabel(ts.gmProgram, ts.isPercussion);
+                    ts.volume = 1.0;
+                    newTracks.push_back(std::move(ts));
+                    ++idx;
+                }
             }
         }
+
+        mixerModel.setTracks(newTracks);
+        if (currentSong.has_value())
+            omnitabs::TrackMixerModel::loadAndApplyForSong(appPaths, currentSong->id, mixerModel);
+
+        masterSynthVolSlider.setValue(std::round(mixerModel.getMasterSynthVolume() * 100.0), juce::dontSendNotification);
+        rebuildMixerRows();
+        evalJs("window.OmniTabsBridge && window.OmniTabsBridge.applyFullMixState("
+               + jsQuoted(mixerModel.toAlphaTabBridgeJson()) + ");");
+
         if (trackBox.getNumItems() > 0)
         {
             const int pref = currentSong.has_value()
                 ? std::clamp(currentSong->preferredTrackIndex, 0, trackBox.getNumItems() - 1) : 0;
             trackBox.setSelectedItemIndex(pref, juce::dontSendNotification);
         }
+
         const int bars = static_cast<int>(obj->getProperty("barCount"));
         const double tempo = static_cast<double>(obj->getProperty("tempo"));
         if (tempo >= 20.0 && tempo <= 400.0)
@@ -562,9 +953,11 @@ void OmniTabsComponent::handleWebEvent(const juce::var& payload)
         if (bars > 0)
             loopBEditor.setText(juce::String(std::min(4, bars)), juce::dontSendNotification);
         pushSyncMapToWeb();
+        refreshSoundFontDiagnostics();
         updateStatus(juce::String::fromUTF8("Partitura cargada: ")
                      + obj->getProperty("title").toString()
-                     + " (" + juce::String(bars) + " compases, " + juce::String(static_cast<int>(std::round(tempo))) + " BPM)");
+                     + " (" + juce::String(newTracks.size()) + " pistas, " + juce::String(bars)
+                     + " compases, " + juce::String(static_cast<int>(std::round(tempo))) + " BPM)");
     }
     else if (type == "positionChanged")
     {
@@ -685,9 +1078,187 @@ void OmniTabsComponent::timerCallback()
     }
 }
 
+void OmniTabsComponent::setRightPanelTab(RightPanelTab tab)
+{
+    activeRightTab = tab;
+    rightTabMixerBtn.setColour(juce::TextButton::buttonColourId,
+        tab == RightPanelTab::mixer ? ds::color::kSelection : ds::color::kBgElevated);
+    rightTabSoundBtn.setColour(juce::TextButton::buttonColourId,
+        tab == RightPanelTab::soundfont ? ds::color::kSelection : ds::color::kBgElevated);
+    rightTabSyncBtn.setColour(juce::TextButton::buttonColourId,
+        tab == RightPanelTab::sync ? ds::color::kSelection : ds::color::kBgElevated);
+    resized();
+}
+
+void OmniTabsComponent::rebuildMixerRows()
+{
+    mixerRows.clear();
+    mixerListContainer.removeAllChildren();
+
+    const auto& tracks = mixerModel.getTracks();
+    const int rowH = 68;
+    const int width = std::max(240, mixerViewport.getWidth() - 14);
+    int y = 0;
+
+    for (size_t i = 0; i < tracks.size(); ++i)
+    {
+        const bool audible = mixerModel.isTrackEffectivelyAudible(static_cast<int>(i));
+        auto row = std::make_unique<TrackMixerRow>(tracks[i], audible);
+        row->onViewClicked = [this](int idx)
+        {
+            trackBox.setSelectedItemIndex(idx, juce::dontSendNotification);
+            evalJs("window.OmniTabsBridge && window.OmniTabsBridge.setTrack(" + juce::String(idx) + ");");
+        };
+        row->onMuteToggled = [this](int idx, bool muted)
+        {
+            mixerModel.setTrackMute(idx, muted);
+            evalJs("window.OmniTabsBridge && window.OmniTabsBridge.setTrackMute("
+                   + juce::String(idx) + ", " + (muted ? "true" : "false") + ");");
+            if (currentSong.has_value())
+                omnitabs::TrackMixerModel::saveForSong(appPaths, currentSong->id, mixerModel);
+            juce::Component::SafePointer<OmniTabsComponent> safeThis(this);
+            juce::MessageManager::callAsync([safeThis] { if (safeThis != nullptr) safeThis->rebuildMixerRows(); });
+        };
+        row->onSoloToggled = [this](int idx, bool solo)
+        {
+            mixerModel.setTrackSolo(idx, solo);
+            evalJs("window.OmniTabsBridge && window.OmniTabsBridge.setTrackSolo("
+                   + juce::String(idx) + ", " + (solo ? "true" : "false") + ");");
+            if (currentSong.has_value())
+                omnitabs::TrackMixerModel::saveForSong(appPaths, currentSong->id, mixerModel);
+            juce::Component::SafePointer<OmniTabsComponent> safeThis(this);
+            juce::MessageManager::callAsync([safeThis] { if (safeThis != nullptr) safeThis->rebuildMixerRows(); });
+        };
+        row->onVolumeChanged = [this](int idx, double vol)
+        {
+            mixerModel.setTrackVolume(idx, vol);
+            evalJs("window.OmniTabsBridge && window.OmniTabsBridge.setTrackVolume("
+                   + juce::String(idx) + ", " + juce::String(vol, 3) + ");");
+            if (currentSong.has_value())
+                omnitabs::TrackMixerModel::saveForSong(appPaths, currentSong->id, mixerModel);
+        };
+        row->setBounds(0, y, width, rowH - 4);
+        mixerListContainer.addAndMakeVisible(*row);
+        mixerRows.push_back(std::move(row));
+        y += rowH;
+    }
+
+    mixerListContainer.setSize(width, std::max(y, 60));
+}
+
+void OmniTabsComponent::pushFullMixToWebAndSave()
+{
+    evalJs("window.OmniTabsBridge && window.OmniTabsBridge.applyFullMixState("
+           + jsQuoted(mixerModel.toAlphaTabBridgeJson()) + ");");
+    if (currentSong.has_value())
+        omnitabs::TrackMixerModel::saveForSong(appPaths, currentSong->id, mixerModel);
+}
+
+void OmniTabsComponent::refreshSoundFontSelector()
+{
+    soundFontBox.clear(juce::dontSendNotification);
+    const auto& cat = soundFontManager.getCatalog();
+    const auto activeId = soundFontManager.getActiveSoundFontId();
+    int selectedIdx = 0;
+    for (size_t i = 0; i < cat.size(); ++i)
+    {
+        const auto& d = cat[i];
+        const double mb = static_cast<double>(d.sizeBytes) / (1024.0 * 1024.0);
+        const auto label = d.displayName
+                         + " [" + (d.available ? (juce::String(mb, 1) + " MB") : "No instalado") + "]";
+        soundFontBox.addItem(label, static_cast<int>(i) + 1);
+        if (d.id == activeId)
+            selectedIdx = static_cast<int>(i);
+    }
+    if (soundFontBox.getNumItems() > 0)
+        soundFontBox.setSelectedItemIndex(selectedIdx, juce::dontSendNotification);
+}
+
+void OmniTabsComponent::refreshSoundFontDiagnostics()
+{
+    const auto d = soundFontManager.getActiveSoundFont();
+    const double mb = static_cast<double>(d.sizeBytes) / (1024.0 * 1024.0);
+    juce::String txt;
+    txt << "Motor: alphaTab 1.9.0 (alphaSynth SF2/SF3)\n"
+        << "Banco activo: " << d.displayName << "\n"
+        << "Nivel: " << d.tier << " | Formato: " << d.format.toUpperCase() << "\n"
+        << "Tamano: " << juce::String(mb, 2) << " MB\n"
+        << "Presets: " << d.presetCount << " | Muestras: " << d.sampleCount << "\n"
+        << "Licencia: " << d.license << "\n"
+        << "Origen: " << d.origin << "\n"
+        << "Estado: " << lastSfLoadStatus << "\n"
+        << "Pistas en partitura: " << static_cast<int>(mixerModel.getTracks().size()) << "\n";
+
+    for (const auto& t : mixerModel.getTracks())
+        txt << "  #" << (t.trackIndex + 1) << " " << t.name << " [" << t.instrumentName << "]\n";
+
+    sfDiagnosticsBox.setText(txt, false);
+}
+
+void OmniTabsComponent::importLocalSoundFontViaChooser()
+{
+    activeChooser = std::make_unique<juce::FileChooser>(
+        juce::String::fromUTF8("Importar SoundFont local (.sf2 / .sf3)"),
+        juce::File::getSpecialLocation(juce::File::userDocumentsDirectory),
+        "*.sf2;*.sf3");
+
+    auto flags = juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles;
+    activeChooser->launchAsync(flags, [this](const juce::FileChooser& fc)
+    {
+        const auto file = fc.getResult();
+        if (!file.existsAsFile()) return;
+
+        const auto res = soundFontManager.importLocalSoundFont(file);
+        if (!res.ok)
+        {
+            updateStatus("Error importando SoundFont: " + res.errorMessage);
+            return;
+        }
+        ++soundFontNonce;
+        refreshSoundFontSelector();
+        refreshSoundFontDiagnostics();
+        if (webPageReady && webView != nullptr)
+        {
+            evalJs("window.OmniTabsBridge && window.OmniTabsBridge.loadSoundFontUrl('./__active_soundfont?v="
+                   + juce::String(soundFontNonce) + "', " + jsQuoted(res.descriptor.id) + ");");
+        }
+        updateStatus("SoundFont importado: " + res.descriptor.displayName);
+    });
+}
+
 void OmniTabsComponent::refreshLibraryView()
 {
-    filteredEntries = library.search(searchBox.getText(), favoritesOnlyToggle.getToggleState());
+    const auto q = searchBox.getText();
+    if (activeLibraryFilter == LibraryFilter::queue)
+    {
+        filteredQueueEntries.clear();
+        const auto normQ = omnitabs::SongLibrary::normalizeSearchText(q);
+        for (const auto& item : library.getQueue())
+        {
+            if (normQ.isEmpty()
+                || omnitabs::SongLibrary::normalizeSearchText(item.artist + " " + item.title).contains(normQ))
+            {
+                filteredQueueEntries.push_back(item);
+            }
+        }
+    }
+    else
+    {
+        filteredEntries = library.search(q,
+                                         activeLibraryFilter == LibraryFilter::favorites,
+                                         activeLibraryFilter == LibraryFilter::missing);
+    }
+
+    auto styleFilter = [this](juce::TextButton& btn, LibraryFilter f)
+    {
+        btn.setColour(juce::TextButton::buttonColourId,
+            activeLibraryFilter == f ? ds::color::kSelection : ds::color::kBgElevated);
+    };
+    styleFilter(filterAllBtn, LibraryFilter::all);
+    styleFilter(filterFavBtn, LibraryFilter::favorites);
+    styleFilter(filterQueueBtn, LibraryFilter::queue);
+    styleFilter(filterMissingBtn, LibraryFilter::missing);
+
     libraryListBox.updateContent();
     libraryListBox.repaint();
 }
@@ -713,7 +1284,7 @@ void OmniTabsComponent::loadSongEntry(const omnitabs::SongLibraryEntry& entry)
     const juce::File scoreFile(entry.managedScorePath);
     if (!scoreFile.existsAsFile())
     {
-        updateStatus(juce::String::fromUTF8("No se encuentra la copia interna de la partitura."));
+        updateStatus(juce::String::fromUTF8("Archivo no encontrado. Usa 'Más... -> Relocalizar' para reparar la ruta."));
         return;
     }
 
@@ -731,7 +1302,6 @@ void OmniTabsComponent::loadSongEntry(const omnitabs::SongLibraryEntry& entry)
     library.touchLastOpened(entry.id);
     transport.beginNewSession(transport.getSnapshot().mode, entry.preferredSpeed);
 
-    // Load associated SyncMap if any
     omnitabs::SyncMap loadedMap;
     if (library.loadSyncMap(entry.id, loadedMap))
     {
@@ -769,9 +1339,10 @@ void OmniTabsComponent::loadSongEntry(const omnitabs::SongLibraryEntry& entry)
     }
 }
 
-void OmniTabsComponent::loadDemoFixture()
+void OmniTabsComponent::loadDemoFixture(bool quartet4Track)
 {
-    const auto demoFile = locateOmniTabsAssetsDir().getChildFile("fixtures").getChildFile("omnitube_demo_riff.musicxml");
+    const auto name = quartet4Track ? "omnitube_quartet_test.musicxml" : "omnitube_demo_riff.musicxml";
+    const auto demoFile = locateOmniTabsAssetsDir().getChildFile("fixtures").getChildFile(name);
     if (!demoFile.existsAsFile())
     {
         updateStatus(juce::String::fromUTF8("Fixture demo no encontrado en omnitabs_assets/fixtures/."));
@@ -780,19 +1351,282 @@ void OmniTabsComponent::loadDemoFixture()
     importScoreFile(demoFile);
 }
 
-void OmniTabsComponent::importScoreViaChooser()
+void OmniTabsComponent::importScoresViaChooser()
 {
     activeChooser = std::make_unique<juce::FileChooser>(
-        juce::String::fromUTF8("Importar partitura Guitar Pro o MusicXML"),
+        juce::String::fromUTF8("Importar una o varias partituras Guitar Pro / MusicXML"),
         juce::File::getSpecialLocation(juce::File::userDocumentsDirectory),
         "*.gp;*.gpx;*.gp5;*.gp4;*.gp3;*.musicxml;*.xml;*.mxl");
+
+    auto flags = juce::FileBrowserComponent::openMode
+               | juce::FileBrowserComponent::canSelectFiles
+               | juce::FileBrowserComponent::canSelectMultipleItems;
+    activeChooser->launchAsync(flags, [this](const juce::FileChooser& fc)
+    {
+        const auto files = fc.getResults();
+        if (files.isEmpty()) return;
+        if (files.size() == 1)
+        {
+            importScoreFile(files[0]);
+            return;
+        }
+        startBackgroundBulkImport([files](omnitabs::SongLibrary& lib, const std::atomic<bool>& cancel)
+        {
+            return omnitabs::BulkLibraryImporter::importFiles(lib, files, omnitabs::BulkImportMode::copyToManagedLibrary, &cancel);
+        }, "archivos");
+    });
+}
+
+void OmniTabsComponent::importDirectoryViaChooser(omnitabs::BulkImportMode mode)
+{
+    activeChooser = std::make_unique<juce::FileChooser>(
+        juce::String::fromUTF8("Seleccionar carpeta de tablaturas para importación recursiva"),
+        juce::File::getSpecialLocation(juce::File::userDocumentsDirectory));
+
+    auto flags = juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories;
+    activeChooser->launchAsync(flags, [this, mode](const juce::FileChooser& fc)
+    {
+        const auto dir = fc.getResult();
+        if (!dir.isDirectory()) return;
+        startBackgroundBulkImport([dir, mode](omnitabs::SongLibrary& lib, const std::atomic<bool>& cancel)
+        {
+            return omnitabs::BulkLibraryImporter::importDirectory(lib, dir, mode, &cancel);
+        }, "carpeta");
+    });
+}
+
+void OmniTabsComponent::importZipViaChooser()
+{
+    activeChooser = std::make_unique<juce::FileChooser>(
+        juce::String::fromUTF8("Importar archivo ZIP de colección de tablaturas"),
+        juce::File::getSpecialLocation(juce::File::userDocumentsDirectory),
+        "*.zip");
 
     auto flags = juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles;
     activeChooser->launchAsync(flags, [this](const juce::FileChooser& fc)
     {
-        const auto file = fc.getResult();
-        if (file.existsAsFile())
-            importScoreFile(file);
+        const auto zip = fc.getResult();
+        if (!zip.existsAsFile()) return;
+        startBackgroundBulkImport([zip](omnitabs::SongLibrary& lib, const std::atomic<bool>& cancel)
+        {
+            return omnitabs::BulkLibraryImporter::importZipCollection(lib, zip, &cancel);
+        }, "ZIP");
+    });
+}
+
+void OmniTabsComponent::cancelBulkImportIfRunning()
+{
+    bulkCancelFlag.store(true, std::memory_order_relaxed);
+    if (bulkThread != nullptr && bulkThread->joinable())
+        bulkThread->join();
+    bulkThread.reset();
+    bulkRunning.store(false, std::memory_order_relaxed);
+}
+
+void OmniTabsComponent::startBackgroundBulkImport(
+    std::function<omnitabs::BulkImportSummary(omnitabs::SongLibrary&, const std::atomic<bool>&)> job,
+    const juce::String& label)
+{
+    if (bulkRunning.load(std::memory_order_relaxed))
+    {
+        cancelBulkImportIfRunning();
+        updateStatus(juce::String::fromUTF8("Importación masiva cancelada."));
+        return;
+    }
+
+    bulkCancelFlag.store(false, std::memory_order_relaxed);
+    bulkRunning.store(true, std::memory_order_relaxed);
+    updateStatus("Importando " + label + " en segundo plano...");
+
+    const auto pathsCopy = appPaths;
+    juce::Component::SafePointer<OmniTabsComponent> safeThis(this);
+    bulkThread = std::make_unique<std::thread>([safeThis, pathsCopy, job = std::move(job)]()
+    {
+        omnitabs::SongLibrary workerLib(pathsCopy);
+        workerLib.load();
+        std::atomic<bool> fallbackCancel { true };
+        const std::atomic<bool>& cancelRef = (safeThis != nullptr) ? safeThis->bulkCancelFlag : fallbackCancel;
+        const auto summary = job(workerLib, cancelRef);
+        juce::MessageManager::callAsync([safeThis, summary]()
+        {
+            if (safeThis == nullptr) return;
+            safeThis->bulkRunning.store(false, std::memory_order_relaxed);
+            safeThis->library.load();
+            safeThis->refreshLibraryView();
+            safeThis->updateStatus(
+                juce::String::fromUTF8("Importación: ") + juce::String(summary.importedCount)
+                + " nuevas, " + juce::String(summary.duplicatesSkipped) + " duplicadas, "
+                + juce::String(summary.unchangedSkipped) + " sin cambios, "
+                + juce::String(summary.errorCount) + " errores ("
+                + juce::String(static_cast<int>(std::round(summary.elapsedMs))) + " ms).");
+        });
+    });
+}
+
+void OmniTabsComponent::showBulkLibraryMoreMenu()
+{
+    juce::PopupMenu menu;
+    menu.addItem(1, juce::String::fromUTF8("Indexar carpeta en su ubicación (sin copiar)"));
+    menu.addItem(2, juce::String::fromUTF8("Añadir carpeta vigilada..."));
+    menu.addItem(3, juce::String::fromUTF8("Actualizar índice de carpetas vigiladas"));
+    menu.addSeparator();
+    menu.addItem(4, juce::String::fromUTF8("Importar lista / playlist a cola (TXT/CSV/JSON)..."));
+    menu.addItem(5, juce::String::fromUTF8("Importar manifiesto JSON..."));
+    menu.addItem(6, juce::String::fromUTF8("Exportar manifiesto JSON..."));
+    menu.addItem(7, juce::String::fromUTF8("Exportar manifiesto CSV..."));
+    menu.addSeparator();
+    menu.addItem(8, juce::String::fromUTF8("Comprobar archivos faltantes"));
+    menu.addItem(9, juce::String::fromUTF8("Relocalizar archivo de canción seleccionada..."));
+
+    juce::Component::SafePointer<OmniTabsComponent> safeThis(this);
+    menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&moreLibraryButton),
+                       [safeThis](int choice)
+    {
+        if (safeThis == nullptr || choice == 0) return;
+
+        if (choice == 1)
+        {
+            safeThis->importDirectoryViaChooser(omnitabs::BulkImportMode::indexInPlace);
+        }
+        else if (choice == 2)
+        {
+            safeThis->activeChooser = std::make_unique<juce::FileChooser>(
+                juce::String::fromUTF8("Añadir carpeta vigilada de tablaturas"),
+                juce::File::getSpecialLocation(juce::File::userDocumentsDirectory));
+            safeThis->activeChooser->launchAsync(
+                juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories,
+                [safeThis](const juce::FileChooser& fc)
+            {
+                if (safeThis == nullptr) return;
+                const auto dir = fc.getResult();
+                if (dir.isDirectory() && safeThis->library.addWatchedFolder(dir))
+                    safeThis->updateStatus("Carpeta vigilada añadida: " + dir.getFileName());
+            });
+        }
+        else if (choice == 3)
+        {
+            const auto folders = safeThis->library.getWatchedFolders();
+            if (folders.isEmpty())
+            {
+                safeThis->updateStatus(juce::String::fromUTF8("No hay carpetas vigiladas configuradas todavía."));
+                return;
+            }
+            safeThis->startBackgroundBulkImport([folders](omnitabs::SongLibrary& lib, const std::atomic<bool>& cancel)
+            {
+                omnitabs::BulkImportSummary total;
+                for (const auto& f : folders)
+                {
+                    if (cancel.load(std::memory_order_relaxed)) break;
+                    const auto s = omnitabs::BulkLibraryImporter::importDirectory(
+                        lib, juce::File(f), omnitabs::BulkImportMode::indexInPlace, &cancel);
+                    total.scannedFiles += s.scannedFiles;
+                    total.importedCount += s.importedCount;
+                    total.duplicatesSkipped += s.duplicatesSkipped;
+                    total.unchangedSkipped += s.unchangedSkipped;
+                    total.errorCount += s.errorCount;
+                    total.elapsedMs += s.elapsedMs;
+                }
+                return total;
+            }, "carpetas vigiladas");
+        }
+        else if (choice == 4)
+        {
+            safeThis->activeChooser = std::make_unique<juce::FileChooser>(
+                juce::String::fromUTF8("Importar lista de canciones / playlist (TXT, CSV, JSON)"),
+                juce::File::getSpecialLocation(juce::File::userDocumentsDirectory),
+                "*.txt;*.csv;*.json");
+            safeThis->activeChooser->launchAsync(
+                juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                [safeThis](const juce::FileChooser& fc)
+            {
+                if (safeThis == nullptr) return;
+                const auto f = fc.getResult();
+                if (!f.existsAsFile()) return;
+                juce::String msg;
+                omnitabs::BulkLibraryImporter::importSongListToQueue(safeThis->library, f, msg);
+                safeThis->activeLibraryFilter = LibraryFilter::queue;
+                safeThis->refreshLibraryView();
+                safeThis->updateStatus(msg);
+            });
+        }
+        else if (choice == 5)
+        {
+            safeThis->activeChooser = std::make_unique<juce::FileChooser>(
+                juce::String::fromUTF8("Importar manifiesto JSON de OmniTabs"),
+                juce::File::getSpecialLocation(juce::File::userDocumentsDirectory),
+                "*.json");
+            safeThis->activeChooser->launchAsync(
+                juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                [safeThis](const juce::FileChooser& fc)
+            {
+                if (safeThis == nullptr) return;
+                const auto f = fc.getResult();
+                if (!f.existsAsFile()) return;
+                const auto s = omnitabs::BulkLibraryImporter::importManifestJson(safeThis->library, f);
+                safeThis->refreshLibraryView();
+                safeThis->updateStatus("Manifiesto importado: " + juce::String(s.importedCount) + " canciones.");
+            });
+        }
+        else if (choice == 6 || choice == 7)
+        {
+            const bool isCsv = (choice == 7);
+            safeThis->activeChooser = std::make_unique<juce::FileChooser>(
+                isCsv ? "Exportar manifiesto CSV" : "Exportar manifiesto JSON",
+                juce::File::getSpecialLocation(juce::File::userDocumentsDirectory)
+                    .getChildFile(isCsv ? "omnitabs_manifest.csv" : "omnitabs_manifest.json"),
+                isCsv ? "*.csv" : "*.json");
+            safeThis->activeChooser->launchAsync(
+                juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles,
+                [safeThis, isCsv](const juce::FileChooser& fc)
+            {
+                if (safeThis == nullptr) return;
+                const auto f = fc.getResult();
+                if (f == juce::File()) return;
+                const bool ok = isCsv
+                    ? omnitabs::BulkLibraryImporter::exportManifestCsv(safeThis->library, f)
+                    : omnitabs::BulkLibraryImporter::exportManifestJson(safeThis->library, f);
+                safeThis->updateStatus(ok ? ("Manifiesto exportado: " + f.getFileName()) : "Error exportando manifiesto.");
+            });
+        }
+        else if (choice == 8)
+        {
+            const int missing = safeThis->library.checkMissingFiles();
+            safeThis->refreshLibraryView();
+            safeThis->updateStatus("Comprobación completada: " + juce::String(missing) + " archivo(s) faltante(s).");
+        }
+        else if (choice == 9)
+        {
+            const int row = safeThis->libraryListBox.getSelectedRow();
+            if (safeThis->activeLibraryFilter == LibraryFilter::queue || row < 0
+                || row >= static_cast<int>(safeThis->filteredEntries.size()))
+            {
+                safeThis->updateStatus(juce::String::fromUTF8("Selecciona primero una canción en la biblioteca."));
+                return;
+            }
+            const auto songId = safeThis->filteredEntries[static_cast<size_t>(row)].id;
+            safeThis->activeChooser = std::make_unique<juce::FileChooser>(
+                juce::String::fromUTF8("Relocalizar archivo de partitura"),
+                juce::File::getSpecialLocation(juce::File::userDocumentsDirectory),
+                "*.gp;*.gpx;*.gp5;*.gp4;*.gp3;*.musicxml;*.xml;*.mxl");
+            safeThis->activeChooser->launchAsync(
+                juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                [safeThis, songId](const juce::FileChooser& fc)
+            {
+                if (safeThis == nullptr) return;
+                const auto f = fc.getResult();
+                if (!f.existsAsFile()) return;
+                juce::String err;
+                if (safeThis->library.relocateScoreFile(songId, f, err))
+                {
+                    safeThis->refreshLibraryView();
+                    safeThis->updateStatus("Archivo relocalizado (SyncMap y mezcla preservados).");
+                }
+                else
+                {
+                    safeThis->updateStatus("Error relocalizando: " + err);
+                }
+            });
+        }
     });
 }
 
@@ -820,8 +1654,7 @@ void OmniTabsComponent::selectLocalAudioViaChooser()
     activeChooser->launchAsync(flags, [this](const juce::FileChooser& fc)
     {
         const auto file = fc.getResult();
-        if (!file.existsAsFile())
-            return;
+        if (!file.existsAsFile()) return;
 
         juce::String err;
         if (!audioEngine.loadBackingTrackFile(file, err))
@@ -904,8 +1737,7 @@ void OmniTabsComponent::runAssistedLocalAlignment()
         const auto res = omnitabs::LocalAudioAligner::alignAudioFile(req, safeThis != nullptr ? &safeThis->alignCancelFlag : nullptr);
         juce::MessageManager::callAsync([safeThis, res]()
         {
-            if (safeThis == nullptr)
-                return;
+            if (safeThis == nullptr) return;
             safeThis->alignRunning.store(false, std::memory_order_relaxed);
             safeThis->alignAudioButton.setButtonText("Alinear (DTW)");
             if (res.ok && !res.candidatePoints.empty())
@@ -928,8 +1760,26 @@ void OmniTabsComponent::setClockMode(omnitabs::SyncClockMode mode)
     transport.setClockMode(mode);
 
     juce::String modeStr = "alphaTabSynth";
-    if (mode == omnitabs::SyncClockMode::localAudioNative) modeStr = "localAudioNative";
-    else if (mode == omnitabs::SyncClockMode::youtubeIframe) modeStr = "youtubeIframe";
+    if (mode == omnitabs::SyncClockMode::localAudioNative)
+    {
+        modeStr = "localAudioNative";
+        mixerModeBanner.setText(
+            juce::String::fromUTF8("Audio Local estéreo (Post-VST3): M/S solo afecta al sintetizador. Usa 'Audio Ext' para su volumen; tu guitarra (AmpliTube) no se silencia."),
+            juce::dontSendNotification);
+    }
+    else if (mode == omnitabs::SyncClockMode::youtubeIframe)
+    {
+        modeStr = "youtubeIframe";
+        mixerModeBanner.setText(
+            juce::String::fromUTF8("YouTube IFrame estéreo: M/S de pistas solo afecta al sintetizador MIDI, no silencia el vídeo ni tu guitarra."),
+            juce::dontSendNotification);
+    }
+    else
+    {
+        mixerModeBanner.setText(
+            juce::String::fromUTF8("Modo Sintetizador MIDI: Mute, Solo y Volumen por pista en vivo (sin reiniciar)."),
+            juce::dontSendNotification);
+    }
 
     evalJs("window.OmniTabsBridge && window.OmniTabsBridge.setMode(" + jsQuoted(modeStr) + ");");
 }
@@ -939,7 +1789,7 @@ void OmniTabsComponent::togglePlayPause()
     const auto snap = transport.getSnapshot();
     const bool isPlaying = (snap.state == omnitabs::TransportState::playing);
 
-    if (snap.mode == omnitabs::SyncClockMode::alphaTabSynth)
+    if (snap.mode == omnitabs::SyncClockMode::alphaTabSynth || snap.mode == omnitabs::SyncClockMode::youtubeIframe)
     {
         evalJs(isPlaying
             ? "window.OmniTabsBridge && window.OmniTabsBridge.pause();"
@@ -951,12 +1801,6 @@ void OmniTabsComponent::togglePlayPause()
         audioEngine.getBackingTrackPlayer().setPlaying(nextPlay);
         transport.setState(nextPlay ? omnitabs::TransportState::playing : omnitabs::TransportState::paused);
         playPauseButton.setButtonText(nextPlay ? "Pausa" : "Play");
-    }
-    else if (snap.mode == omnitabs::SyncClockMode::youtubeIframe)
-    {
-        evalJs(isPlaying
-            ? "window.OmniTabsBridge && window.OmniTabsBridge.pause();"
-            : "window.OmniTabsBridge && window.OmniTabsBridge.play();");
     }
 }
 
@@ -1027,9 +1871,8 @@ void OmniTabsComponent::refreshSyncPointsLabel()
     }
     else
     {
-        for (size_t i = 0; i < pts.size(); ++i)
+        for (const auto& p : pts)
         {
-            const auto& p = pts[i];
             text += "Bar " + juce::String(p.barIndex + 1)
                  + " -> " + juce::String(p.mediaTimeMs / 1000.0, 2) + "s"
                  + (p.source == omnitabs::SyncPointSource::assistedAligner ? " [DTW]\n" : " [Man]\n");
@@ -1048,7 +1891,10 @@ bool OmniTabsComponent::isInterestedInFileDrag(const juce::StringArray& files)
 {
     for (const auto& f : files)
     {
-        if (omnitabs::ScoreImporter::isSupportedExtension(juce::File(f).getFileExtension()))
+        const juce::File file(f);
+        if (file.isDirectory()
+            || omnitabs::ScoreImporter::isSupportedExtension(file.getFileExtension())
+            || file.getFileExtension().equalsIgnoreCase(".zip"))
             return true;
     }
     return false;
@@ -1056,28 +1902,50 @@ bool OmniTabsComponent::isInterestedInFileDrag(const juce::StringArray& files)
 
 void OmniTabsComponent::filesDropped(const juce::StringArray& files, int, int)
 {
-    for (const auto& f : files)
+    if (files.size() == 1)
     {
-        const juce::File file(f);
-        if (omnitabs::ScoreImporter::isSupportedExtension(file.getFileExtension()))
+        const juce::File f(files[0]);
+        if (f.isDirectory())
         {
-            importScoreFile(file);
-            break;
+            startBackgroundBulkImport([f](omnitabs::SongLibrary& lib, const std::atomic<bool>& cancel)
+            {
+                return omnitabs::BulkLibraryImporter::importDirectory(lib, f, omnitabs::BulkImportMode::copyToManagedLibrary, &cancel);
+            }, "carpeta arrastrada");
+            return;
+        }
+        if (f.getFileExtension().equalsIgnoreCase(".zip"))
+        {
+            startBackgroundBulkImport([f](omnitabs::SongLibrary& lib, const std::atomic<bool>& cancel)
+            {
+                return omnitabs::BulkLibraryImporter::importZipCollection(lib, f, &cancel);
+            }, "ZIP arrastrado");
+            return;
+        }
+        if (omnitabs::ScoreImporter::isSupportedExtension(f.getFileExtension()))
+        {
+            importScoreFile(f);
+            return;
         }
     }
+
+    juce::Array<juce::File> batch;
+    for (const auto& path : files)
+        batch.add(juce::File(path));
+    startBackgroundBulkImport([batch](omnitabs::SongLibrary& lib, const std::atomic<bool>& cancel)
+    {
+        return omnitabs::BulkLibraryImporter::importFiles(lib, batch, omnitabs::BulkImportMode::copyToManagedLibrary, &cancel);
+    }, "lote arrastrado");
 }
 
 int OmniTabsComponent::getNumRows()
 {
+    if (activeLibraryFilter == LibraryFilter::queue)
+        return static_cast<int>(filteredQueueEntries.size());
     return static_cast<int>(filteredEntries.size());
 }
 
 void OmniTabsComponent::paintListBoxItem(int rowNumber, juce::Graphics& g, int width, int height, bool rowIsSelected)
 {
-    if (rowNumber < 0 || rowNumber >= static_cast<int>(filteredEntries.size()))
-        return;
-
-    const auto& e = filteredEntries[static_cast<size_t>(rowNumber)];
     g.fillAll(rowIsSelected ? ds::color::kSelection : ((rowNumber % 2 == 0) ? ds::color::kBgPanel : ds::color::kBgElevated));
     if (rowIsSelected)
     {
@@ -1085,13 +1953,35 @@ void OmniTabsComponent::paintListBoxItem(int rowNumber, juce::Graphics& g, int w
         g.fillRect(0, 0, 3, height);
     }
 
-    g.setColour(ds::color::kTextPrimary);
-    g.setFont(ds::uiFont(12.5f, true));
-    const auto titleStr = (e.isFavorite ? "* " : "") + (e.title.isNotEmpty() ? e.title : "Sin titulo");
+    if (activeLibraryFilter == LibraryFilter::queue)
+    {
+        if (rowNumber < 0 || rowNumber >= static_cast<int>(filteredQueueEntries.size()))
+            return;
+        const auto& q = filteredQueueEntries[static_cast<size_t>(rowNumber)];
+        g.setColour(ds::color::kTextPrimary);
+        g.setFont(ds::uiFont(12.0f, true));
+        g.drawText(q.title, 8, 4, width - 16, 18, juce::Justification::centredLeft, true);
+
+        const auto st = (q.status == omnitabs::SongQueueStatus::matchedLocal) ? "[LOCAL OK]" : "[PENDIENTE TAB]";
+        g.setColour(q.status == omnitabs::SongQueueStatus::matchedLocal ? ds::color::kOkGreen : ds::color::kWarnAmber);
+        g.setFont(ds::monoFont(10.0f));
+        g.drawText((q.artist.isNotEmpty() ? q.artist + " | " : "") + juce::String(st),
+                   8, 22, width - 16, 16, juce::Justification::centredLeft, true);
+        return;
+    }
+
+    if (rowNumber < 0 || rowNumber >= static_cast<int>(filteredEntries.size()))
+        return;
+
+    const auto& e = filteredEntries[static_cast<size_t>(rowNumber)];
+    g.setColour(e.missingFile ? ds::color::kErrorRed : ds::color::kTextPrimary);
+    g.setFont(ds::uiFont(12.0f, true));
+    const auto titleStr = (e.missingFile ? "[FALTA] " : (e.isFavorite ? "* " : ""))
+                        + (e.title.isNotEmpty() ? e.title : "Sin titulo");
     g.drawText(titleStr, 8, 4, width - 16, 18, juce::Justification::centredLeft, true);
 
     g.setColour(ds::color::kTextMuted);
-    g.setFont(ds::monoFont(10.5f));
+    g.setFont(ds::monoFont(10.0f));
     const auto sub = (e.artist.isNotEmpty() ? e.artist + " | " : "")
                    + e.format.toUpperCase() + " | " + juce::String(static_cast<int>(std::round(e.initialTempoBpm))) + " BPM";
     g.drawText(sub, 8, 22, width - 16, 16, juce::Justification::centredLeft, true);
@@ -1099,6 +1989,24 @@ void OmniTabsComponent::paintListBoxItem(int rowNumber, juce::Graphics& g, int w
 
 void OmniTabsComponent::listBoxItemClicked(int row, const juce::MouseEvent&)
 {
+    if (activeLibraryFilter == LibraryFilter::queue)
+    {
+        if (row >= 0 && row < static_cast<int>(filteredQueueEntries.size()))
+        {
+            const auto& q = filteredQueueEntries[static_cast<size_t>(row)];
+            if (q.status == omnitabs::SongQueueStatus::matchedLocal && q.linkedLocalSongId.isNotEmpty())
+            {
+                if (auto found = library.findById(q.linkedLocalSongId))
+                    loadSongEntry(*found);
+            }
+            else if (q.externalUrl.isNotEmpty())
+            {
+                juce::URL(q.externalUrl).launchInDefaultBrowser();
+            }
+        }
+        return;
+    }
+
     if (row >= 0 && row < static_cast<int>(filteredEntries.size()))
         loadSongEntry(filteredEntries[static_cast<size_t>(row)]);
 }
@@ -1112,15 +2020,14 @@ void OmniTabsComponent::paint(juce::Graphics& g)
 {
     g.fillAll(ds::color::kBgMain);
 
-    // Draw clean placeholder stage when WebView2 is deferred (e.g. headless --capture-ui)
     if (webView == nullptr)
     {
         auto area = getLocalBounds();
         area.removeFromTop(42);
         area.removeFromBottom(48);
-        area.removeFromLeft(236);
+        area.removeFromLeft(248);
         if (showRightPanel && getWidth() > 960)
-            area.removeFromRight(276);
+            area.removeFromRight(302);
         auto stage = area.reduced(10);
 
         g.setColour(ds::color::kBgPanel);
@@ -1131,18 +2038,16 @@ void OmniTabsComponent::paint(juce::Graphics& g)
         g.setColour(ds::color::kAccentCopper);
         g.setFont(ds::uiFont(16.0f, true));
         g.drawText(juce::String::fromUTF8("OmniTabs — Motor interactivo alphaTab 1.9.0 (WebView2 diferido)"),
-                   stage.reduced(24).removeFromTop(40), juce::Justification::centredLeft);
+                   stage.reduced(24).removeFromTop(38), juce::Justification::centredLeft);
 
         g.setColour(ds::color::kTextSecondary);
         g.setFont(ds::uiFont(12.5f));
         g.drawFittedText(
-            juce::String::fromUTF8("Arrastra aquí partituras Guitar Pro (.gp/.gpx/.gp5/.gp4/.gp3) o MusicXML (.musicxml/.xml/.mxl), "
-                                   "o pulsa 'Cargar Demo' para abrir el riff multi-pista incluido.\n\n"
-                                   "Sincronización disponible:\n"
-                                   "• Sintetizador alphaTab offline (Bravura SMuFL + Sonivox SF2)\n"
-                                   "• Audio local post-VST3 (coexiste en tiempo real con AmpliTube 5 VST3)\n"
-                                   "• YouTube IFrame Player oficial visible + SyncMap editable por compás"),
-            stage.reduced(24).withTrimmedTop(48), juce::Justification::topLeft, 8);
+            juce::String::fromUTF8("• Banco SoundFont MIT integrado: MS Basic (48.9 MB, 2194 muestras) + FluidR3Mono (22.6 MB) + Sonivox ligero + importación SF2/SF3 local.\n"
+                                   "• Mezclador real por pista (Mute / Solo / Multi-Solo / Volumen 0-150%) sin reiniciar reproducción ni perder sincronización.\n"
+                                   "• Biblioteca masiva: importa archivos, carpetas recursivas, colecciones ZIP, manifiestos JSON/CSV y colas de listas.\n"
+                                   "• Audio local post-VST3 (coexiste con AmpliTube 5) + YouTube IFrame oficial + SyncMap editable."),
+            stage.reduced(24).withTrimmedTop(46), juce::Justification::topLeft, 10);
     }
 }
 
@@ -1152,55 +2057,73 @@ void OmniTabsComponent::resized()
 
     // 1. Top bar (42 px)
     auto topBar = area.removeFromTop(42).reduced(8, 6);
-    searchBox.setBounds(topBar.removeFromLeft(224));
+    searchBox.setBounds(topBar.removeFromLeft(236));
     topBar.removeFromLeft(6);
-    importTabButton.setBounds(topBar.removeFromLeft(112));
-    topBar.removeFromLeft(6);
-    loadDemoButton.setBounds(topBar.removeFromLeft(98));
+    loadDemoButton.setBounds(topBar.removeFromLeft(74));
+    topBar.removeFromLeft(4);
+    loadQuartetButton.setBounds(topBar.removeFromLeft(74));
     topBar.removeFromLeft(8);
 
-    toggleSyncPanelButton.setBounds(topBar.removeFromRight(106));
+    toggleRightPanelButton.setBounds(topBar.removeFromRight(62));
     topBar.removeFromRight(6);
     zoomInButton.setBounds(topBar.removeFromRight(26));
-    zoomLabel.setBounds(topBar.removeFromRight(42));
+    zoomLabel.setBounds(topBar.removeFromRight(40));
     zoomOutButton.setBounds(topBar.removeFromRight(26));
     topBar.removeFromRight(6);
-    themeToggleButton.setBounds(topBar.removeFromRight(66));
+    themeToggleButton.setBounds(topBar.removeFromRight(62));
     topBar.removeFromRight(6);
-    layoutToggleButton.setBounds(topBar.removeFromRight(76));
+    layoutToggleButton.setBounds(topBar.removeFromRight(72));
     topBar.removeFromRight(6);
     trackBox.setBounds(topBar);
 
     // 5. Bottom transport strip (48 px)
     auto botBar = area.removeFromBottom(48).reduced(8, 8);
-    playPauseButton.setBounds(botBar.removeFromLeft(68));
+    playPauseButton.setBounds(botBar.removeFromLeft(64));
     botBar.removeFromLeft(6);
-    stopButton.setBounds(botBar.removeFromLeft(56));
+    stopButton.setBounds(botBar.removeFromLeft(54));
     botBar.removeFromLeft(10);
     speedLabel.setBounds(botBar.removeFromLeft(30));
-    speedSlider.setBounds(botBar.removeFromLeft(138));
+    speedSlider.setBounds(botBar.removeFromLeft(134));
     botBar.removeFromLeft(10);
     loopToggle.setBounds(botBar.removeFromLeft(82));
     loopALabel.setBounds(botBar.removeFromLeft(18));
-    loopAEditor.setBounds(botBar.removeFromLeft(38));
+    loopAEditor.setBounds(botBar.removeFromLeft(36));
     botBar.removeFromLeft(4);
     loopBLabel.setBounds(botBar.removeFromLeft(18));
-    loopBEditor.setBounds(botBar.removeFromLeft(38));
+    loopBEditor.setBounds(botBar.removeFromLeft(36));
     botBar.removeFromLeft(8);
     speedTrainerToggle.setBounds(botBar.removeFromLeft(106));
     botBar.removeFromLeft(10);
-    timeReadoutLabel.setBounds(botBar.removeFromLeft(140));
+    timeReadoutLabel.setBounds(botBar.removeFromLeft(136));
     botBar.removeFromLeft(8);
     statusLabel.setBounds(botBar);
 
-    // 2. Left library sidebar (236 px)
-    auto leftBar = area.removeFromLeft(236).reduced(8, 6);
+    // 2. Left library sidebar (248 px)
+    auto leftBar = area.removeFromLeft(248).reduced(8, 6);
     libraryHeaderLabel.setBounds(leftBar.removeFromTop(18));
-    favoritesOnlyToggle.setBounds(leftBar.removeFromTop(24));
     leftBar.removeFromTop(4);
 
-    auto extArea = leftBar.removeFromBottom(82);
-    externalLinksHeader.setBounds(extArea.removeFromTop(18));
+    auto impRow1 = leftBar.removeFromTop(24);
+    importFilesButton.setBounds(impRow1.removeFromLeft(impRow1.getWidth() / 2 - 2));
+    impRow1.removeFromLeft(4);
+    importFolderButton.setBounds(impRow1);
+    leftBar.removeFromTop(4);
+    auto impRow2 = leftBar.removeFromTop(24);
+    importZipButton.setBounds(impRow2.removeFromLeft(impRow2.getWidth() / 2 - 2));
+    impRow2.removeFromLeft(4);
+    moreLibraryButton.setBounds(impRow2);
+    leftBar.removeFromTop(6);
+
+    auto filterRow = leftBar.removeFromTop(22);
+    const int fw = (filterRow.getWidth() - 9) / 4;
+    filterAllBtn.setBounds(filterRow.removeFromLeft(fw)); filterRow.removeFromLeft(3);
+    filterFavBtn.setBounds(filterRow.removeFromLeft(fw)); filterRow.removeFromLeft(3);
+    filterQueueBtn.setBounds(filterRow.removeFromLeft(fw)); filterRow.removeFromLeft(3);
+    filterMissingBtn.setBounds(filterRow);
+    leftBar.removeFromTop(6);
+
+    auto extArea = leftBar.removeFromBottom(80);
+    externalLinksHeader.setBounds(extArea.removeFromTop(16));
     extArea.removeFromTop(4);
     auto extRow1 = extArea.removeFromTop(26);
     songsterrLinkButton.setBounds(extRow1.removeFromLeft(extRow1.getWidth() / 2 - 2));
@@ -1210,67 +2133,135 @@ void OmniTabsComponent::resized()
     youtubeSearchLinkButton.setBounds(extArea.removeFromTop(26));
 
     leftBar.removeFromBottom(6);
-    auto libActions = leftBar.removeFromBottom(26);
+    auto libActions = leftBar.removeFromBottom(24);
     favSongButton.setBounds(libActions.removeFromLeft(libActions.getWidth() / 2 - 2));
     libActions.removeFromLeft(4);
     removeSongButton.setBounds(libActions);
     leftBar.removeFromBottom(6);
     libraryListBox.setBounds(leftBar);
 
-    // 4. Right Source & Sync panel (276 px, collapsible)
+    // 4. Right contextual panel (302 px, 3 tabs: Mezclador | Sonido SF3 | Sync / Rig)
     const bool rightVisible = showRightPanel && (getWidth() > 960);
+    const bool showMixer = rightVisible && activeRightTab == RightPanelTab::mixer;
+    const bool showSound = rightVisible && activeRightTab == RightPanelTab::soundfont;
+    const bool showSync  = rightVisible && activeRightTab == RightPanelTab::sync;
+
+    rightTabMixerBtn.setVisible(rightVisible);
+    rightTabSoundBtn.setVisible(rightVisible);
+    rightTabSyncBtn.setVisible(rightVisible);
+
+    for (auto* c : std::initializer_list<juce::Component*>{
+             &mixerModeBanner, &masterSynthVolLabel, &masterSynthVolSlider,
+             &externalVolLabel, &externalVolSlider, &mixNoLeadBtn, &mixSoloAccompBtn,
+             &mixMuteAllBtn, &mixRestoreBtn, &mixerViewport })
+        c->setVisible(showMixer);
+
+    for (auto* c : std::initializer_list<juce::Component*>{
+             &sfHeaderLabel, &soundFontBox, &importSfButton, &fallbackSfButton, &sfDiagnosticsBox })
+        c->setVisible(showSound);
+
     for (auto* c : std::initializer_list<juce::Component*>{
              &sourceHeaderLabel, &clockModeBox, &loadLocalAudioButton, &alignAudioButton,
              &youtubeUrlBox, &loadYouTubeButton, &syncHeaderLabel, &addSyncPointButton,
              &undoSyncButton, &redoSyncButton, &saveSyncButton, &leadInLabel, &leadInSlider,
              &syncPointsPreview, &rigAssocHeaderLabel, &linkedSceneBox, &loadLinkedSceneButton })
-    {
-        c->setVisible(rightVisible);
-    }
+        c->setVisible(showSync);
 
     if (rightVisible)
     {
-        auto rightBar = area.removeFromRight(276).reduced(8, 6);
-        sourceHeaderLabel.setBounds(rightBar.removeFromTop(18));
-        rightBar.removeFromTop(4);
-        clockModeBox.setBounds(rightBar.removeFromTop(26));
-        rightBar.removeFromTop(6);
-        auto audioRow = rightBar.removeFromTop(26);
-        loadLocalAudioButton.setBounds(audioRow.removeFromLeft(audioRow.getWidth() - 96));
-        audioRow.removeFromLeft(4);
-        alignAudioButton.setBounds(audioRow);
-        rightBar.removeFromTop(6);
-        auto ytRow = rightBar.removeFromTop(26);
-        youtubeUrlBox.setBounds(ytRow.removeFromLeft(ytRow.getWidth() - 102));
-        ytRow.removeFromLeft(4);
-        loadYouTubeButton.setBounds(ytRow);
-        rightBar.removeFromTop(12);
+        auto rightBar = area.removeFromRight(302).reduced(8, 6);
+        auto tabRow = rightBar.removeFromTop(26);
+        const int tw = (tabRow.getWidth() - 6) / 3;
+        rightTabMixerBtn.setBounds(tabRow.removeFromLeft(tw)); tabRow.removeFromLeft(3);
+        rightTabSoundBtn.setBounds(tabRow.removeFromLeft(tw)); tabRow.removeFromLeft(3);
+        rightTabSyncBtn.setBounds(tabRow);
+        rightBar.removeFromTop(8);
 
-        // Rig association pinned at bottom of right panel
-        auto rigArea = rightBar.removeFromBottom(82);
-        rigAssocHeaderLabel.setBounds(rigArea.removeFromTop(18));
-        rigArea.removeFromTop(4);
-        linkedSceneBox.setBounds(rigArea.removeFromTop(26));
-        rigArea.removeFromTop(4);
-        loadLinkedSceneButton.setBounds(rigArea.removeFromTop(26));
-        rightBar.removeFromBottom(8);
+        if (showMixer)
+        {
+            mixerModeBanner.setBounds(rightBar.removeFromTop(38));
+            rightBar.removeFromTop(4);
 
-        syncHeaderLabel.setBounds(rightBar.removeFromTop(18));
-        rightBar.removeFromTop(4);
-        auto syncBtns = rightBar.removeFromTop(26);
-        addSyncPointButton.setBounds(syncBtns.removeFromLeft(110));
-        syncBtns.removeFromLeft(4);
-        undoSyncButton.setBounds(syncBtns.removeFromLeft(48));
-        syncBtns.removeFromLeft(4);
-        redoSyncButton.setBounds(syncBtns.removeFromLeft(48));
-        rightBar.removeFromTop(4);
-        saveSyncButton.setBounds(rightBar.removeFromTop(24));
-        rightBar.removeFromTop(6);
-        auto leadRow = rightBar.removeFromTop(24);
-        leadInLabel.setBounds(leadRow.removeFromLeft(76));
-        leadInSlider.setBounds(leadRow);
-        rightBar.removeFromTop(6);
-        syncPointsPreview.setBounds(rightBar);
+            auto mRow = rightBar.removeFromTop(24);
+            masterSynthVolLabel.setBounds(mRow.removeFromLeft(78));
+            masterSynthVolSlider.setBounds(mRow);
+            rightBar.removeFromTop(4);
+
+            auto eRow = rightBar.removeFromTop(24);
+            externalVolLabel.setBounds(eRow.removeFromLeft(78));
+            externalVolSlider.setBounds(eRow);
+            rightBar.removeFromTop(8);
+
+            auto pRow1 = rightBar.removeFromTop(24);
+            mixNoLeadBtn.setBounds(pRow1.removeFromLeft(pRow1.getWidth() / 2 - 2));
+            pRow1.removeFromLeft(4);
+            mixSoloAccompBtn.setBounds(pRow1);
+            rightBar.removeFromTop(4);
+
+            auto pRow2 = rightBar.removeFromTop(24);
+            mixMuteAllBtn.setBounds(pRow2.removeFromLeft(pRow2.getWidth() / 2 - 2));
+            pRow2.removeFromLeft(4);
+            mixRestoreBtn.setBounds(pRow2);
+            rightBar.removeFromTop(8);
+
+            mixerViewport.setBounds(rightBar);
+            rebuildMixerRows();
+        }
+        else if (showSound)
+        {
+            sfHeaderLabel.setBounds(rightBar.removeFromTop(18));
+            rightBar.removeFromTop(6);
+            soundFontBox.setBounds(rightBar.removeFromTop(28));
+            rightBar.removeFromTop(6);
+            auto sfBtns = rightBar.removeFromTop(26);
+            importSfButton.setBounds(sfBtns.removeFromLeft(sfBtns.getWidth() - 96));
+            sfBtns.removeFromLeft(4);
+            fallbackSfButton.setBounds(sfBtns);
+            rightBar.removeFromTop(10);
+            sfDiagnosticsBox.setBounds(rightBar);
+        }
+        else if (showSync)
+        {
+            sourceHeaderLabel.setBounds(rightBar.removeFromTop(18));
+            rightBar.removeFromTop(4);
+            clockModeBox.setBounds(rightBar.removeFromTop(26));
+            rightBar.removeFromTop(6);
+            auto audioRow = rightBar.removeFromTop(26);
+            loadLocalAudioButton.setBounds(audioRow.removeFromLeft(audioRow.getWidth() - 96));
+            audioRow.removeFromLeft(4);
+            alignAudioButton.setBounds(audioRow);
+            rightBar.removeFromTop(6);
+            auto ytRow = rightBar.removeFromTop(26);
+            youtubeUrlBox.setBounds(ytRow.removeFromLeft(ytRow.getWidth() - 102));
+            ytRow.removeFromLeft(4);
+            loadYouTubeButton.setBounds(ytRow);
+            rightBar.removeFromTop(12);
+
+            auto rigArea = rightBar.removeFromBottom(80);
+            rigAssocHeaderLabel.setBounds(rigArea.removeFromTop(18));
+            rigArea.removeFromTop(4);
+            linkedSceneBox.setBounds(rigArea.removeFromTop(26));
+            rigArea.removeFromTop(4);
+            loadLinkedSceneButton.setBounds(rigArea.removeFromTop(26));
+            rightBar.removeFromBottom(8);
+
+            syncHeaderLabel.setBounds(rightBar.removeFromTop(18));
+            rightBar.removeFromTop(4);
+            auto syncBtns = rightBar.removeFromTop(26);
+            addSyncPointButton.setBounds(syncBtns.removeFromLeft(116));
+            syncBtns.removeFromLeft(4);
+            undoSyncButton.setBounds(syncBtns.removeFromLeft(50));
+            syncBtns.removeFromLeft(4);
+            redoSyncButton.setBounds(syncBtns.removeFromLeft(50));
+            rightBar.removeFromTop(4);
+            saveSyncButton.setBounds(rightBar.removeFromTop(24));
+            rightBar.removeFromTop(6);
+            auto leadRow = rightBar.removeFromTop(24);
+            leadInLabel.setBounds(leadRow.removeFromLeft(76));
+            leadInSlider.setBounds(leadRow);
+            rightBar.removeFromTop(6);
+            syncPointsPreview.setBounds(rightBar);
+        }
     }
 
     // 3. Center WebView2 alphaTab stage

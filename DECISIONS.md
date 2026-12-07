@@ -101,6 +101,26 @@ Registro de decisiones arquitectónicas (ADR). Estado actual: **ADR-0001 ACCEPTE
   - **Electron / Chromium embebido / servidor local Node**: descartado por coste de RAM, tamaño del binario y duplicidad de ecosistemas.
 - **Referencias auditadas**: registradas con commits y licencias en `docs/OMNITABS_REFERENCES.md` y `THIRD_PARTY_LICENSES.md`.
 
+## ADR-0005 — Refinamiento de OmniTabs: SoundFonts MIT SF3 (`MS Basic` / `FluidR3Mono`), Mezclador real por pista e Importación masiva
+
+- **Estado**: **ACCEPTED** (2026-12-07).
+- **Tareas**: `OT-10`–`OT-15` (`OMNITABS_REFINEMENT_SPEC.md`).
+- **Diagnóstico real de síntesis (§2)**:
+  - La causa principal de la baja calidad percibida en la guitarra sintetizada era el banco por defecto `sonivox.sf2` (**`1.29 MB`**, **`132` presets**, solo **`182` muestras totales** en todo el banco GM — wavetable móvil legado de Android).
+  - `alphaTab 1.9.0` soporta nativamente SoundFont 2 (`.sf2`) y SoundFont 3 comprimido Ogg Vorbis (`.sf3`, `@since 1.4.0`), así como `changeTrackMute`, `changeTrackSolo`, `changeTrackVolume` y `masterVolume` en vivo sin reiniciar reproducción ni romper la sincronización.
+  - Inspección real del código fuente `TinySoundFont.ts` (`L206-208`): `isChannelMuted = _mutedChannels.has(ch) || (anySolo && !_soloChannels.has(ch))`. Mute prevalece sobre Solo, desactivar Solo conserva los silenciamientos previos y se permiten múltiples pistas en Solo simultáneamente.
+- **Decisión de SoundFonts (§3)**:
+  - Incluir dos bancos GM de licencia **`MIT`** verificada procedentes de `musescore/MuseScore/share/sound/`, fijados por SHA-256 en `cmake/Dependencies.cmake`:
+    - **`MS_Basic.sf3`** (`48.90 MB`, `309` presets, **`2,194` muestras** — 12.1× más muestras que `sonivox.sf2`, SHA-256 `5ea2375e8bd7d8e71def1036978c1621e85b66934169b6a2744b27b9b3c2d99c`, `MIT`) como banco recomendado de máxima calidad.
+    - **`FluidR3Mono_GM.sf3`** (`22.61 MB`, `197` presets, **`1,186` muestras** — 6.5× más muestras que `sonivox.sf2`, SHA-256 `2aacd036d7058d40a371846ef2f5dc5f130d648ab3837fe2626591ba49a71254`, `MIT`) como modo equilibrado.
+    - **`sonivox.sf2`** (`1.29 MB`, `182` muestras, `Apache-2.0`) se conserva siempre como modo ligero y fallback offline garantizado.
+  - Soportar importación local por el usuario de cualquier `.sf2`/`.sf3` autorizado (p. ej. `FluidR3_GM.sf2` 148 MB `MIT` o `GeneralUser-GS.sf2` 32 MB bajo *GeneralUser GS License v2.0*, que no se empaqueta por defecto debido a su descargo de procedencia de muestras).
+  - Entregar el SoundFont activo por streaming binario vía `withResourceProvider` (`/__active_soundfont`) sin sobrecoste Base64.
+- **Decisión de Mezclador y Biblioteca masiva (§4–§5)**:
+  - Implementar `SoundFontManager`, `TrackMixerModel` y `BulkLibraryImporter` en C++20 dentro de `omnitube_core`, con migración limpia `SongLibrary` `v1 -> v2` (copia de seguridad automática `library.schema1.bak.json`) que preserva todas las canciones, `SyncMap`s y ajustes existentes.
+  - Conservar sin cambios la sincronización (`SyncMap`, `TransportCoordinator`, `BackingTrackPlayer` post-VST3 y YouTube IFrame) y el canal de guitarra real (AmpliTube 5 VST3).
+  - Documentar **Demucs/UVR5** (separación de stems por IA) como tarea P3 opcional futura en proceso externo por requerir Python + PyTorch + pesos multi-GB, sin añadir dependencias pesadas al núcleo C++.
+
 
 
 

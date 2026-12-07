@@ -2,10 +2,13 @@
 
 #include "audio/AudioEngine.h"
 #include "core/AppPaths.h"
+#include "omnitabs/BulkLibraryImporter.h"
 #include "omnitabs/LocalAudioAligner.h"
 #include "omnitabs/SongLibrary.h"
+#include "omnitabs/SoundFontManager.h"
 #include "omnitabs/SyncMap.h"
 #include "omnitabs/TabSearchProviders.h"
+#include "omnitabs/TrackMixerModel.h"
 #include "omnitabs/TransportCoordinator.h"
 #include "scenes/SceneManager.h"
 #include "ui/DesignSystem.h"
@@ -35,8 +38,6 @@ public:
                       SceneManager& scenes);
     ~OmniTabsComponent() override;
 
-    // Called by MainComponent when the OmniTabs tab becomes active/inactive.
-    // WebView2 is created lazily on first activation (zero startup overhead).
     void onModuleActivated(bool headlessCaptureMode = false);
     void onModuleDeactivated();
     void refreshSceneAssociations();
@@ -44,14 +45,17 @@ public:
     void paint(juce::Graphics& g) override;
     void resized() override;
 
-    // Drag & drop for Guitar Pro / MusicXML files
     bool isInterestedInFileDrag(const juce::StringArray& files) override;
     void filesDropped(const juce::StringArray& files, int x, int y) override;
 
     std::function<void(const juce::String& sceneId)> onLoadSceneRequested;
 
 private:
-    // ListBoxModel for song library
+    enum class RightPanelTab { mixer = 0, soundfont = 1, sync = 2 };
+    enum class LibraryFilter { all = 0, favorites = 1, queue = 2, missing = 3 };
+
+    class TrackMixerRow;
+
     int getNumRows() override;
     void paintListBoxItem(int rowNumber, juce::Graphics& g, int width, int height, bool rowIsSelected) override;
     void listBoxItemClicked(int row, const juce::MouseEvent&) override;
@@ -67,13 +71,27 @@ private:
 
     void refreshLibraryView();
     void loadSongEntry(const omnitabs::SongLibraryEntry& entry);
-    void loadDemoFixture();
-    void importScoreViaChooser();
+    void loadDemoFixture(bool quartet4Track = false);
+    void importScoresViaChooser();
+    void importDirectoryViaChooser(omnitabs::BulkImportMode mode);
+    void importZipViaChooser();
+    void showBulkLibraryMoreMenu();
     void importScoreFile(const juce::File& file);
+    void startBackgroundBulkImport(std::function<omnitabs::BulkImportSummary(omnitabs::SongLibrary&, const std::atomic<bool>&)> job,
+                                   const juce::String& label);
+    void cancelBulkImportIfRunning();
+
     void selectLocalAudioViaChooser();
     void applyYouTubeUrlOrId();
     void runAssistedLocalAlignment();
     void cancelAlignmentIfRunning();
+
+    void setRightPanelTab(RightPanelTab tab);
+    void rebuildMixerRows();
+    void pushFullMixToWebAndSave();
+    void refreshSoundFontSelector();
+    void refreshSoundFontDiagnostics();
+    void importLocalSoundFontViaChooser();
 
     void setClockMode(omnitabs::SyncClockMode mode);
     void togglePlayPause();
@@ -90,10 +108,13 @@ private:
     SceneManager& sceneManager;
 
     omnitabs::SongLibrary library;
+    omnitabs::SoundFontManager soundFontManager;
+    omnitabs::TrackMixerModel mixerModel;
     omnitabs::SyncMap activeSyncMap;
     omnitabs::TransportCoordinator transport;
 
     std::vector<omnitabs::SongLibraryEntry> filteredEntries;
+    std::vector<omnitabs::SongQueueEntry> filteredQueueEntries;
     std::optional<omnitabs::SongLibraryEntry> currentSong;
     std::vector<SceneRecord> cachedScenes;
 
@@ -103,39 +124,58 @@ private:
     bool isDarkScoreTheme = true;
     bool isHorizontalLayout = false;
     bool showRightPanel = true;
+    RightPanelTab activeRightTab = RightPanelTab::mixer;
+    LibraryFilter activeLibraryFilter = LibraryFilter::all;
+
     double currentZoom = 1.0;
     double lastWebMediaTimeMs = 0.0;
     int lastClickedBarIndex = 0;
     double lastClickedBarPosition = 0.0;
+    int lastSfLoadTimeMs = 0;
+    int lastSynthSampleRate = 44100;
+    juce::String lastSfLoadStatus { "Listo (pendiente de abrir WebView2)" };
+
     std::mutex activeScoreMutex;
     std::vector<std::byte> activeScoreBytes;
     uint64_t activeScoreNonce = 0;
+    uint64_t soundFontNonce = 0;
     bool pendingScoreLoad = false;
     juce::String statusMessage;
 
     std::unique_ptr<juce::WebBrowserComponent> webView;
     std::unique_ptr<juce::FileChooser> activeChooser;
 
-    // Background local audio DTW aligner thread
+    // Background threads (DTW aligner + bulk importer)
     std::atomic<bool> alignCancelFlag { false };
     std::atomic<bool> alignRunning { false };
     std::unique_ptr<std::thread> alignThread;
 
+    std::atomic<bool> bulkCancelFlag { false };
+    std::atomic<bool> bulkRunning { false };
+    std::unique_ptr<std::thread> bulkThread;
+
     // Top bar
     juce::TextEditor searchBox;
-    juce::TextButton importTabButton;
     juce::TextButton loadDemoButton;
+    juce::TextButton loadQuartetButton;
     juce::ComboBox trackBox;
     juce::TextButton layoutToggleButton;
     juce::TextButton themeToggleButton;
     juce::TextButton zoomOutButton;
     juce::Label zoomLabel;
     juce::TextButton zoomInButton;
-    juce::TextButton toggleSyncPanelButton;
+    juce::TextButton toggleRightPanelButton;
 
-    // Left library sidebar
+    // Left library sidebar + bulk import
     juce::Label libraryHeaderLabel;
-    juce::ToggleButton favoritesOnlyToggle;
+    juce::TextButton importFilesButton;
+    juce::TextButton importFolderButton;
+    juce::TextButton importZipButton;
+    juce::TextButton moreLibraryButton;
+    juce::TextButton filterAllBtn;
+    juce::TextButton filterFavBtn;
+    juce::TextButton filterQueueBtn;
+    juce::TextButton filterMissingBtn;
     juce::ListBox libraryListBox;
     juce::TextButton favSongButton;
     juce::TextButton removeSongButton;
@@ -144,7 +184,33 @@ private:
     juce::TextButton ugLinkButton;
     juce::TextButton youtubeSearchLinkButton;
 
-    // Right Source & SyncMap panel
+    // Right panel tab switcher
+    juce::TextButton rightTabMixerBtn;
+    juce::TextButton rightTabSoundBtn;
+    juce::TextButton rightTabSyncBtn;
+
+    // Right Tab 1: Real Track Mixer
+    juce::Label mixerModeBanner;
+    juce::Label masterSynthVolLabel;
+    juce::Slider masterSynthVolSlider;
+    juce::Label externalVolLabel;
+    juce::Slider externalVolSlider;
+    juce::TextButton mixNoLeadBtn;
+    juce::TextButton mixSoloAccompBtn;
+    juce::TextButton mixMuteAllBtn;
+    juce::TextButton mixRestoreBtn;
+    juce::Viewport mixerViewport;
+    juce::Component mixerListContainer;
+    std::vector<std::unique_ptr<TrackMixerRow>> mixerRows;
+
+    // Right Tab 2: SoundFont Manager & Diagnostics
+    juce::Label sfHeaderLabel;
+    juce::ComboBox soundFontBox;
+    juce::TextButton importSfButton;
+    juce::TextButton fallbackSfButton;
+    juce::TextEditor sfDiagnosticsBox;
+
+    // Right Tab 3: Source, SyncMap & Rig Association (preserved working flow)
     juce::Label sourceHeaderLabel;
     juce::ComboBox clockModeBox;
     juce::TextButton loadLocalAudioButton;

@@ -18,6 +18,24 @@ juce::String sanitizeId(const juce::String& raw)
     }
     return out.isEmpty() ? juce::Uuid().toDashedString() : out;
 }
+
+juce::String queueStatusToString(SongQueueStatus s)
+{
+    switch (s)
+    {
+        case SongQueueStatus::pendingTab: return "pending_tab";
+        case SongQueueStatus::matchedLocal: return "matched_local";
+        case SongQueueStatus::suggestedExternalLink: return "suggested_external_link";
+    }
+    return "pending_tab";
+}
+
+SongQueueStatus stringToQueueStatus(const juce::String& s)
+{
+    if (s == "matched_local") return SongQueueStatus::matchedLocal;
+    if (s == "suggested_external_link") return SongQueueStatus::suggestedExternalLink;
+    return SongQueueStatus::pendingTab;
+}
 } // namespace
 
 SongLibrary::SongLibrary(const AppPaths& paths)
@@ -29,6 +47,7 @@ juce::File SongLibrary::getOmniTabsRootDir() const { return appPaths.getOmniTabs
 juce::File SongLibrary::getScoresDir() const { return getOmniTabsRootDir().getChildFile("scores"); }
 juce::File SongLibrary::getSyncMapsDir() const { return getOmniTabsRootDir().getChildFile("syncmaps"); }
 juce::File SongLibrary::getLibraryFile() const { return getOmniTabsRootDir().getChildFile("library.json"); }
+juce::File SongLibrary::getQueueFile() const { return getOmniTabsRootDir().getChildFile("queue.json"); }
 
 juce::File SongLibrary::getSyncMapFile(const juce::String& songId) const
 {
@@ -53,15 +72,49 @@ bool SongLibrary::writeTextAtomically(const juce::File& target, const juce::Stri
     return true;
 }
 
+juce::String SongLibrary::normalizeSearchText(const juce::String& text)
+{
+    auto s = text.trim().toLowerCase();
+    s = s.replace(juce::String::fromUTF8("á"), "a").replace(juce::String::fromUTF8("Á"), "a")
+         .replace(juce::String::fromUTF8("é"), "e").replace(juce::String::fromUTF8("É"), "e")
+         .replace(juce::String::fromUTF8("í"), "i").replace(juce::String::fromUTF8("Í"), "i")
+         .replace(juce::String::fromUTF8("ó"), "o").replace(juce::String::fromUTF8("Ó"), "o")
+         .replace(juce::String::fromUTF8("ú"), "u").replace(juce::String::fromUTF8("Ú"), "u")
+         .replace(juce::String::fromUTF8("ñ"), "n").replace(juce::String::fromUTF8("Ñ"), "n")
+         .replace(juce::String::fromUTF8("ü"), "u").replace(juce::String::fromUTF8("Ü"), "u");
+    return s;
+}
+
+juce::String SongLibrary::computeVariantGroupKey(const juce::String& artist, const juce::String& title)
+{
+    auto clean = [](const juce::String& in)
+    {
+        const auto norm = normalizeSearchText(in);
+        juce::String out;
+        for (int i = 0; i < norm.length(); ++i)
+        {
+            const auto c = norm[i];
+            if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9'))
+                out += c;
+        }
+        return out;
+    };
+    return clean(artist) + "::" + clean(title);
+}
+
 bool SongLibrary::load()
 {
     entries.clear();
+    watchedFolders.clear();
+    loadQueue();
+
     const auto file = getLibraryFile();
     if (!file.existsAsFile())
         return true;
 
+    const auto rawJson = file.loadFileAsString();
     juce::var parsed;
-    if (juce::JSON::parse(file.loadFileAsString(), parsed).failed())
+    if (juce::JSON::parse(rawJson, parsed).failed())
         return false;
 
     auto* root = parsed.getDynamicObject();
@@ -69,7 +122,7 @@ bool SongLibrary::load()
         return false;
 
     const int schema = static_cast<int>(root->getProperty("schemaVersion"));
-    if (schema != kSchemaVersion)
+    if (schema != 1 && schema != kSchemaVersion)
         return false;
 
     if (auto* arr = root->getProperty("entries").getArray())
@@ -97,6 +150,20 @@ bool SongLibrary::load()
                 for (const auto& tn : *tracks)
                     e.trackNames.push_back(tn.toString());
             }
+
+            if (schema >= 2)
+            {
+                e.indexedInPlace = static_cast<bool>(o->getProperty("indexedInPlace"));
+                e.sourceModifiedMs = static_cast<int64_t>(o->getProperty("sourceModifiedMs"));
+                e.sourceSizeBytes = static_cast<int64_t>(o->getProperty("sourceSizeBytes"));
+                e.variantGroupKey = o->getProperty("variantGroupKey").toString();
+                e.origin = o->getProperty("origin").toString();
+                e.licenseInfo = o->getProperty("licenseInfo").toString();
+                e.missingFile = static_cast<bool>(o->getProperty("missingFile"));
+            }
+            if (e.variantGroupKey.isEmpty())
+                e.variantGroupKey = computeVariantGroupKey(e.artist, e.title);
+
             e.isFavorite = static_cast<bool>(o->getProperty("isFavorite"));
             e.preferredTrackIndex = std::max(0, static_cast<int>(o->getProperty("preferredTrackIndex")));
             e.preferredSpeed = o->hasProperty("preferredSpeed")
@@ -114,6 +181,28 @@ bool SongLibrary::load()
             entries.push_back(std::move(e));
         }
     }
+
+    if (schema >= 2)
+    {
+        if (auto* wf = root->getProperty("watchedFolders").getArray())
+        {
+            for (const auto& folder : *wf)
+            {
+                const auto p = folder.toString().trim();
+                if (p.isNotEmpty())
+                    watchedFolders.addIfNotAlreadyThere(p);
+            }
+        }
+    }
+    else
+    {
+        // Clean v1 -> v2 migration with automatic recovery backup
+        const auto backupFile = getOmniTabsRootDir().getChildFile("library.schema1.bak.json");
+        if (!backupFile.existsAsFile())
+            (void) writeTextAtomically(backupFile, rawJson);
+        (void) save();
+    }
+
     return true;
 }
 
@@ -145,6 +234,14 @@ bool SongLibrary::save() const
             tracks.add(tn);
         o->setProperty("trackNames", tracks);
 
+        o->setProperty("indexedInPlace", e.indexedInPlace);
+        o->setProperty("sourceModifiedMs", e.sourceModifiedMs);
+        o->setProperty("sourceSizeBytes", e.sourceSizeBytes);
+        o->setProperty("variantGroupKey", e.variantGroupKey);
+        o->setProperty("origin", e.origin);
+        o->setProperty("licenseInfo", e.licenseInfo);
+        o->setProperty("missingFile", e.missingFile);
+
         o->setProperty("isFavorite", e.isFavorite);
         o->setProperty("preferredTrackIndex", e.preferredTrackIndex);
         o->setProperty("preferredSpeed", e.preferredSpeed);
@@ -162,25 +259,31 @@ bool SongLibrary::save() const
     }
     root->setProperty("entries", arr);
 
+    juce::Array<juce::var> wfArr;
+    for (const auto& wf : watchedFolders)
+        wfArr.add(wf);
+    root->setProperty("watchedFolders", wfArr);
+
     return writeTextAtomically(getLibraryFile(), juce::JSON::toString(juce::var(root.release()), false));
 }
 
 ScoreImportResult SongLibrary::importAndAddScore(const juce::File& sourceFile,
-                                                 SongLibraryEntry& outEntry)
+                                                 SongLibraryEntry& outEntry,
+                                                 bool saveImmediately)
 {
     auto res = ScoreImporter::importScoreFile(sourceFile, getScoresDir());
     if (!res.ok)
         return res;
 
-    // Deduplicate by SHA-256 if already in library
     for (auto& existing : entries)
     {
         if (existing.scoreSha256Hex.isNotEmpty() && existing.scoreSha256Hex == res.metadata.sha256Hex)
         {
             existing.managedScorePath = res.managedScoreFile.getFullPathName();
+            existing.missingFile = false;
             existing.lastOpenedUtc = juce::Time::getCurrentTime().toISO8601(true);
             outEntry = existing;
-            save();
+            if (saveImmediately) save();
             return res;
         }
     }
@@ -197,16 +300,69 @@ ScoreImportResult SongLibrary::importAndAddScore(const juce::File& sourceFile,
     e.initialTempoBpm = res.metadata.initialTempoBpm;
     e.barCount = res.metadata.barCount;
     e.trackNames = res.metadata.trackNames;
+    e.indexedInPlace = false;
+    e.sourceModifiedMs = sourceFile.getLastModificationTime().toMilliseconds();
+    e.sourceSizeBytes = res.metadata.fileSizeBytes;
+    e.variantGroupKey = computeVariantGroupKey(e.artist, e.title);
+    e.origin = "local_import";
     e.addedUtc = juce::Time::getCurrentTime().toISO8601(true);
     e.lastOpenedUtc = e.addedUtc;
 
     entries.push_back(e);
     outEntry = e;
-    save();
+    if (saveImmediately) save();
     return res;
 }
 
-bool SongLibrary::upsertEntry(const SongLibraryEntry& entry)
+ScoreImportResult SongLibrary::indexInPlaceScore(const juce::File& sourceFile,
+                                                 SongLibraryEntry& outEntry,
+                                                 bool saveImmediately)
+{
+    ScoreImportResult res;
+    res.originalSourcePath = sourceFile.getFullPathName();
+    if (!ScoreImporter::validateScoreFile(sourceFile, res.metadata, res.errorMessage))
+        return res;
+
+    res.managedScoreFile = sourceFile;
+    res.ok = true;
+
+    for (auto& existing : entries)
+    {
+        if (existing.scoreSha256Hex.isNotEmpty() && existing.scoreSha256Hex == res.metadata.sha256Hex)
+        {
+            existing.missingFile = false;
+            outEntry = existing;
+            return res;
+        }
+    }
+
+    SongLibraryEntry e;
+    e.id = "song_" + res.metadata.sha256Hex.substring(0, 16);
+    e.title = res.metadata.title;
+    e.artist = res.metadata.artist;
+    e.album = res.metadata.album;
+    e.format = res.metadata.format;
+    e.managedScorePath = sourceFile.getFullPathName();
+    e.originalSourcePath = sourceFile.getFullPathName();
+    e.scoreSha256Hex = res.metadata.sha256Hex;
+    e.initialTempoBpm = res.metadata.initialTempoBpm;
+    e.barCount = res.metadata.barCount;
+    e.trackNames = res.metadata.trackNames;
+    e.indexedInPlace = true;
+    e.sourceModifiedMs = sourceFile.getLastModificationTime().toMilliseconds();
+    e.sourceSizeBytes = res.metadata.fileSizeBytes;
+    e.variantGroupKey = computeVariantGroupKey(e.artist, e.title);
+    e.origin = "local_indexed";
+    e.addedUtc = juce::Time::getCurrentTime().toISO8601(true);
+    e.lastOpenedUtc = e.addedUtc;
+
+    entries.push_back(e);
+    outEntry = e;
+    if (saveImmediately) save();
+    return res;
+}
+
+bool SongLibrary::upsertEntry(const SongLibraryEntry& entry, bool saveImmediately)
 {
     if (entry.id.isEmpty())
         return false;
@@ -216,11 +372,11 @@ bool SongLibrary::upsertEntry(const SongLibraryEntry& entry)
         if (existing.id == entry.id)
         {
             existing = entry;
-            return save();
+            return saveImmediately ? save() : true;
         }
     }
     entries.push_back(entry);
-    return save();
+    return saveImmediately ? save() : true;
 }
 
 bool SongLibrary::removeEntry(const juce::String& songId, bool deleteManagedCopy)
@@ -230,7 +386,7 @@ bool SongLibrary::removeEntry(const juce::String& songId, bool deleteManagedCopy
     if (it == entries.end())
         return false;
 
-    if (deleteManagedCopy && it->managedScorePath.isNotEmpty())
+    if (deleteManagedCopy && !it->indexedInPlace && it->managedScorePath.isNotEmpty())
     {
         const juce::File managed(it->managedScorePath);
         const auto scoresRoot = getScoresDir().getFullPathName();
@@ -281,20 +437,37 @@ std::optional<SongLibraryEntry> SongLibrary::findById(const juce::String& songId
     return std::nullopt;
 }
 
-juce::String SongLibrary::normalizeSearchText(const juce::String& text)
+std::optional<SongLibraryEntry> SongLibrary::findBySha256(const juce::String& sha256Hex) const
 {
-    auto s = text.trim().toLowerCase();
-    s = s.replace(juce::String::fromUTF8("á"), "a").replace(juce::String::fromUTF8("Á"), "a")
-         .replace(juce::String::fromUTF8("é"), "e").replace(juce::String::fromUTF8("É"), "e")
-         .replace(juce::String::fromUTF8("í"), "i").replace(juce::String::fromUTF8("Í"), "i")
-         .replace(juce::String::fromUTF8("ó"), "o").replace(juce::String::fromUTF8("Ó"), "o")
-         .replace(juce::String::fromUTF8("ú"), "u").replace(juce::String::fromUTF8("Ú"), "u")
-         .replace(juce::String::fromUTF8("ñ"), "n").replace(juce::String::fromUTF8("Ñ"), "n")
-         .replace(juce::String::fromUTF8("ü"), "u").replace(juce::String::fromUTF8("Ü"), "u");
-    return s;
+    if (sha256Hex.isEmpty())
+        return std::nullopt;
+    for (const auto& e : entries)
+        if (e.scoreSha256Hex == sha256Hex)
+            return e;
+    return std::nullopt;
 }
 
-std::vector<SongLibraryEntry> SongLibrary::search(const juce::String& query, bool favoritesOnly) const
+bool SongLibrary::matchesUnchangedIndexedFile(const juce::File& sourceFile) const
+{
+    const auto fullPath = sourceFile.getFullPathName();
+    const auto sz = sourceFile.getSize();
+    const auto mtime = sourceFile.getLastModificationTime().toMilliseconds();
+    for (const auto& e : entries)
+    {
+        if (e.originalSourcePath.equalsIgnoreCase(fullPath)
+            && e.sourceSizeBytes == sz
+            && e.sourceModifiedMs == mtime
+            && !e.missingFile)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+std::vector<SongLibraryEntry> SongLibrary::search(const juce::String& query,
+                                                  bool favoritesOnly,
+                                                  bool missingOnly) const
 {
     const auto q = normalizeSearchText(query);
     const auto tokens = juce::StringArray::fromTokens(q, " \t", "");
@@ -304,6 +477,8 @@ std::vector<SongLibraryEntry> SongLibrary::search(const juce::String& query, boo
     {
         if (favoritesOnly && !e.isFavorite)
             continue;
+        if (missingOnly && !e.missingFile)
+            continue;
 
         if (tokens.isEmpty())
         {
@@ -311,7 +486,7 @@ std::vector<SongLibraryEntry> SongLibrary::search(const juce::String& query, boo
             continue;
         }
 
-        const auto haystack = normalizeSearchText(e.title + " " + e.artist + " " + e.album + " " + e.notes);
+        const auto haystack = normalizeSearchText(e.title + " " + e.artist + " " + e.album + " " + e.notes + " " + e.origin);
         bool allMatch = true;
         for (const auto& tok : tokens)
         {
@@ -332,6 +507,179 @@ std::vector<SongLibraryEntry> SongLibrary::search(const juce::String& query, boo
         return a.title.compareIgnoreCase(b.title) < 0;
     });
     return result;
+}
+
+int SongLibrary::checkMissingFiles()
+{
+    int missingCount = 0;
+    bool changed = false;
+    for (auto& e : entries)
+    {
+        const bool exists = juce::File(e.managedScorePath).existsAsFile();
+        const bool isMissing = !exists;
+        if (e.missingFile != isMissing)
+        {
+            e.missingFile = isMissing;
+            changed = true;
+        }
+        if (isMissing)
+            ++missingCount;
+    }
+    if (changed)
+        (void) save();
+    return missingCount;
+}
+
+bool SongLibrary::relocateScoreFile(const juce::String& songId, const juce::File& newFile, juce::String& outError)
+{
+    ScoreMetadata meta;
+    if (!ScoreImporter::validateScoreFile(newFile, meta, outError))
+        return false;
+
+    for (auto& e : entries)
+    {
+        if (e.id == songId)
+        {
+            e.managedScorePath = newFile.getFullPathName();
+            e.originalSourcePath = newFile.getFullPathName();
+            e.scoreSha256Hex = meta.sha256Hex;
+            e.sourceSizeBytes = meta.fileSizeBytes;
+            e.sourceModifiedMs = newFile.getLastModificationTime().toMilliseconds();
+            e.missingFile = false;
+            return save();
+        }
+    }
+    outError = juce::String::fromUTF8("Canción no encontrada en la biblioteca.");
+    return false;
+}
+
+bool SongLibrary::addWatchedFolder(const juce::File& folder)
+{
+    if (!folder.isDirectory())
+        return false;
+    watchedFolders.addIfNotAlreadyThere(folder.getFullPathName());
+    return save();
+}
+
+bool SongLibrary::removeWatchedFolder(const juce::String& folderPath)
+{
+    const int idx = watchedFolders.indexOf(folderPath);
+    if (idx < 0)
+        return false;
+    watchedFolders.remove(idx);
+    return save();
+}
+
+bool SongLibrary::loadQueue()
+{
+    queueEntries.clear();
+    const auto f = getQueueFile();
+    if (!f.existsAsFile())
+        return true;
+
+    juce::var parsed;
+    if (juce::JSON::parse(f.loadFileAsString(), parsed).failed())
+        return false;
+
+    auto* root = parsed.getDynamicObject();
+    if (root == nullptr)
+        return false;
+
+    if (auto* arr = root->getProperty("queue").getArray())
+    {
+        for (const auto& item : *arr)
+        {
+            auto* o = item.getDynamicObject();
+            if (o == nullptr) continue;
+            SongQueueEntry q;
+            q.id = o->getProperty("id").toString();
+            q.artist = o->getProperty("artist").toString();
+            q.title = o->getProperty("title").toString();
+            q.sourceListName = o->getProperty("sourceListName").toString();
+            q.linkedLocalSongId = o->getProperty("linkedLocalSongId").toString();
+            q.externalUrl = o->getProperty("externalUrl").toString();
+            q.status = stringToQueueStatus(o->getProperty("status").toString());
+            if (q.title.isNotEmpty())
+                queueEntries.push_back(std::move(q));
+        }
+    }
+    return true;
+}
+
+bool SongLibrary::saveQueue() const
+{
+    if (!appPaths.ensureUserDirectoriesExist())
+        return false;
+
+    auto root = std::make_unique<juce::DynamicObject>();
+    root->setProperty("schemaVersion", 1);
+    juce::Array<juce::var> arr;
+    for (const auto& q : queueEntries)
+    {
+        auto o = std::make_unique<juce::DynamicObject>();
+        o->setProperty("id", q.id);
+        o->setProperty("artist", q.artist);
+        o->setProperty("title", q.title);
+        o->setProperty("sourceListName", q.sourceListName);
+        o->setProperty("linkedLocalSongId", q.linkedLocalSongId);
+        o->setProperty("externalUrl", q.externalUrl);
+        o->setProperty("status", queueStatusToString(q.status));
+        arr.add(juce::var(o.release()));
+    }
+    root->setProperty("queue", arr);
+    return writeTextAtomically(getQueueFile(), juce::JSON::toString(juce::var(root.release()), false));
+}
+
+void SongLibrary::addQueueEntries(const std::vector<SongQueueEntry>& items)
+{
+    for (auto item : items)
+    {
+        if (item.id.isEmpty())
+            item.id = "q_" + juce::Uuid().toDashedString().substring(0, 12);
+        queueEntries.push_back(std::move(item));
+    }
+    refreshQueueLocalMatches();
+    (void) saveQueue();
+}
+
+bool SongLibrary::removeQueueEntry(const juce::String& queueId)
+{
+    auto it = std::find_if(queueEntries.begin(), queueEntries.end(),
+                           [&](const SongQueueEntry& q) { return q.id == queueId; });
+    if (it == queueEntries.end())
+        return false;
+    queueEntries.erase(it);
+    return saveQueue();
+}
+
+int SongLibrary::refreshQueueLocalMatches()
+{
+    int matched = 0;
+    for (auto& q : queueEntries)
+    {
+        const auto qKey = computeVariantGroupKey(q.artist, q.title);
+        const auto normTitle = normalizeSearchText(q.title);
+        bool found = false;
+        for (const auto& e : entries)
+        {
+            if ((!qKey.isEmpty() && e.variantGroupKey == qKey)
+                || (normTitle.isNotEmpty() && normalizeSearchText(e.title) == normTitle
+                    && (q.artist.isEmpty() || normalizeSearchText(e.artist).contains(normalizeSearchText(q.artist)))))
+            {
+                q.linkedLocalSongId = e.id;
+                q.status = SongQueueStatus::matchedLocal;
+                found = true;
+                ++matched;
+                break;
+            }
+        }
+        if (!found && q.status == SongQueueStatus::matchedLocal)
+        {
+            q.linkedLocalSongId.clear();
+            q.status = SongQueueStatus::pendingTab;
+        }
+    }
+    return matched;
 }
 
 bool SongLibrary::hasManagedScoreHashChanged(const SongLibraryEntry& entry) const
