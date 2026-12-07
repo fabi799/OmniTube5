@@ -30,8 +30,55 @@ public:
     const juce::String getApplicationVersion() override { return kVersionString; }
     bool moreThanOneInstanceAllowed() override { return false; }
 
-    void initialise(const juce::String&) override
+    void initialise(const juce::String& commandLine) override
     {
+        // Automated sanitized screenshot capture mode (REDESIGN_SPEC.md §16)
+        juce::StringArray tokens;
+        tokens.addTokens(commandLine, true);
+        juce::File captureOutDir;
+        int captureW = 1920;
+        int captureH = 1080;
+        for (int i = 0; i < tokens.size(); ++i)
+        {
+            const auto t = tokens[i].unquoted();
+            if (t == "--capture-ui" && i + 1 < tokens.size())
+                captureOutDir = juce::File::getCurrentWorkingDirectory().getChildFile(tokens[++i].unquoted());
+            else if (t == "--width" && i + 1 < tokens.size())
+                captureW = std::clamp(tokens[++i].unquoted().getIntValue(), 880, 3840);
+            else if (t == "--height" && i + 1 < tokens.size())
+                captureH = std::clamp(tokens[++i].unquoted().getIntValue(), 620, 2160);
+        }
+
+        if (captureOutDir != juce::File())
+        {
+            // Use public non-user path so zero personal usernames ever appear in sanitized screenshots (§16)
+            const juce::File sandboxRoot("C:\\Users\\Public\\OmniTube5_Demo");
+            (void) sandboxRoot.deleteRecursively();
+            (void) sandboxRoot.createDirectory();
+
+            appPaths = std::make_unique<AppPaths>(sandboxRoot);
+            (void) appPaths->ensureUserDirectoriesExist();
+            appSettings = std::make_unique<AppSettings>(*appPaths);
+            sceneManager = std::make_unique<SceneManager>(*appPaths);
+            recoveryJournal = std::make_unique<RecoveryJournal>(*appPaths);
+            audioEngine = std::make_unique<AudioEngine>(*appPaths);
+
+            // Sanitized demo installation info: never leaks personal username or private presets
+            AmpliTubeInstallationInfo demoInfo;
+            demoInfo.standaloneFound = true;
+            demoInfo.standaloneExecutable = juce::File("C:\\Program Files\\IK Multimedia\\AmpliTube 5\\AmpliTube 5.exe");
+            demoInfo.vst3Found = true;
+            demoInfo.vst3BundlePath = juce::File("C:\\Program Files\\Common Files\\VST3\\AmpliTube 5.vst3");
+            demoInfo.presetsDirectoryFound = false;
+
+            StartupDecision cleanStartup;
+            ui::MainComponent comp(*appPaths, *appSettings, *sceneManager, *audioEngine, *recoveryJournal, cleanStartup, demoInfo);
+            comp.captureAllModulesToDirectory(captureOutDir, captureW, captureH);
+            (void) sandboxRoot.deleteRecursively();
+            quit();
+            return;
+        }
+
         appPaths = std::make_unique<AppPaths>();
         (void) appPaths->ensureUserDirectoriesExist();
 

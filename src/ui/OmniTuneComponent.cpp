@@ -186,105 +186,119 @@ void OmniTuneComponent::rebuildStringButtons()
 
 void OmniTuneComponent::paintNeedleMeter(juce::Graphics& g, juce::Rectangle<float> area) const
 {
-    g.setColour(colors::kPanel);
-    g.fillRoundedRectangle(area, 8.0f);
-    g.setColour(colors::kPanelBorder);
-    g.drawRoundedRectangle(area, 8.0f, 1.0f);
+    g.setColour(ds::color::kBgInset);
+    g.fillRoundedRectangle(area, ds::metrics::kRadius);
+    g.setColour(ds::color::kBorder);
+    g.drawRoundedRectangle(area.reduced(0.5f), ds::metrics::kRadius, 1.0f);
 
     const auto& cfg = tuneEngine.getConfig();
     const float cx = area.getCentreX();
-    const float top = area.getY() + 14.0f;
+    const float h = area.getHeight();
+    const float noteH = std::clamp(h * 0.34f, 64.0f, 112.0f);
+    const float top = area.getY() + std::max(14.0f, (h - (noteH + 126.0f)) * 0.42f);
 
-    // Big Note + Octave readout
+    // Big Note + Octave readout (PolyTune macro-legibility)
     const juce::Colour noteColor = !latestReading.hasPitch
-        ? colors::kTextSecondary
-        : (latestReading.inTune ? colors::kOkGreen
-                                : (std::abs(latestReading.smoothedCents) <= 10.0 ? colors::kAmber : colors::kCopper));
+        ? ds::color::kTextMuted
+        : (latestReading.inTune ? ds::color::kOkGreen
+                                : (std::abs(latestReading.smoothedCents) <= 10.0 ? ds::color::kWarnAmber : ds::color::kAccentCopper));
 
     g.setColour(noteColor);
-    g.setFont(juce::FontOptions(54.0f, juce::Font::bold));
+    g.setFont(ds::uiFont(std::clamp(noteH * 0.82f, 52.0f, 88.0f), true));
     g.drawText(latestReading.hasPitch ? latestReading.fullNoteName : "--",
-               area.withHeight(62.0f).withY(top),
+               area.withHeight(noteH).withY(top),
                juce::Justification::centred);
 
-    // Numeric frequency & cents readout
+    // Tabular Cascadia Mono numeric telemetry readout
     juce::String subLine;
     if (latestReading.hasPitch)
     {
         const auto sign = (latestReading.smoothedCents >= 0.0) ? "+" : "";
         subLine << sign << formatFixed(latestReading.smoothedCents, 1) << " cents   |   "
-                << formatFixed(latestReading.measuredHz, 2) << " Hz  (objetivo "
+                << formatFixed(latestReading.measuredHz, 2) << " Hz  (obj "
                 << formatFixed(latestReading.targetHz, 2) << " Hz)   |   "
-                << "Confianza " << juce::String(static_cast<int>(std::round(latestReading.confidence * 100.0f))) << "%   |   "
-                << "Estabilidad " << juce::String(static_cast<int>(std::round(latestReading.stability * 100.0f))) << "%";
+                << "Conf " << juce::String(static_cast<int>(std::round(latestReading.confidence * 100.0f))) << "%   |   "
+                << "Estab " << juce::String(static_cast<int>(std::round(latestReading.stability * 100.0f))) << "%";
     }
     else
     {
-        subLine = juce::String::fromUTF8("Esperando señal DI limpia (nivel actual: ")
+        subLine = juce::String::fromUTF8("Sin señal DI — toca una cuerda o comprueba Entrada Guitarra / MUTE (nivel: ")
                 + formatFixed(latestReading.inputRmsDbfs, 1) + " dBFS)";
     }
 
-    g.setColour(colors::kTextPrimary);
-    g.setFont(juce::FontOptions(14.0f));
-    g.drawText(subLine, area.withHeight(24.0f).withY(top + 64.0f), juce::Justification::centred);
+    g.setColour(latestReading.hasPitch ? ds::color::kTextPrimary : ds::color::kTextSecondary);
+    g.setFont(ds::monoFont(13.0f, false));
+    g.drawText(subLine, area.withHeight(24.0f).withY(top + noteH + 6.0f), juce::Justification::centred);
 
-    // Linear-scale fluid needle bar (-50 to +50 cents)
-    const auto bar = area.reduced(36.0f, 0.0f).withY(top + 102.0f).withHeight(56.0f);
-    g.setColour(colors::kBackground);
-    g.fillRoundedRectangle(bar, 6.0f);
+    // Precision graduated needle bar (-50 to +50 cents)
+    const auto bar = area.reduced(40.0f, 0.0f).withY(top + noteH + 44.0f).withHeight(68.0f);
+    g.setColour(ds::color::kBgMain);
+    g.fillRoundedRectangle(bar, ds::metrics::kRadius);
+    g.setColour(ds::color::kBorder);
+    g.drawRoundedRectangle(bar, ds::metrics::kRadius, 1.0f);
 
     // Green center tolerance band
     const float tolRatio = static_cast<float>(std::clamp(cfg.toleranceCents / 50.0, 0.01, 0.5));
     const float tolHalfW = (bar.getWidth() * 0.5f) * tolRatio;
-    g.setColour(colors::kOkGreen.withAlpha(0.22f));
-    g.fillRect(cx - tolHalfW, bar.getY() + 2.0f, tolHalfW * 2.0f, bar.getHeight() - 4.0f);
+    g.setColour(ds::color::kOkGreen.withAlpha(0.20f));
+    g.fillRect(cx - tolHalfW, bar.getY() + 1.0f, tolHalfW * 2.0f, bar.getHeight() - 2.0f);
 
-    // Graduated ticks (-50, -25, -10, 0, +10, +25, +50)
+    // Minor 5-cent ticks
+    g.setColour(ds::color::kBorderSubtle);
+    for (int t = -45; t <= 45; t += 5)
+    {
+        if (t % 10 == 0 || t == -25 || t == 25)
+            continue;
+        const float x = bar.getX() + ((static_cast<float>(t) + 50.0f) / 100.0f) * bar.getWidth();
+        g.drawVerticalLine(static_cast<int>(std::round(x)), bar.getY() + 10.0f, bar.getBottom() - 22.0f);
+    }
+
+    // Major graduated ticks (-50, -25, -10, 0, +10, +25, +50)
     const int ticks[] { -50, -25, -10, 0, 10, 25, 50 };
-    g.setFont(juce::FontOptions(11.5f));
+    g.setFont(ds::monoFont(11.0f, false));
     for (int t : ticks)
     {
         const float norm = (static_cast<float>(t) + 50.0f) / 100.0f;
         const float x = bar.getX() + norm * bar.getWidth();
-        g.setColour(t == 0 ? colors::kOkGreen : colors::kTextSecondary.withAlpha(0.6f));
-        g.drawVerticalLine(static_cast<int>(std::round(x)), bar.getY() + 4.0f, bar.getBottom() - 18.0f);
+        g.setColour(t == 0 ? ds::color::kOkGreen : ds::color::kTextSecondary.withAlpha(0.75f));
+        g.drawVerticalLine(static_cast<int>(std::round(x)), bar.getY() + 4.0f, bar.getBottom() - 20.0f);
         g.drawText((t > 0 ? "+" : "") + juce::String(t),
-                   static_cast<int>(x - 20.0f),
-                   static_cast<int>(bar.getBottom() - 18.0f),
-                   40,
+                   static_cast<int>(x - 22.0f),
+                   static_cast<int>(bar.getBottom() - 19.0f),
+                   44,
                    16,
                    juce::Justification::centred);
     }
 
-    // Fluid needle indicator
+    // High-contrast fluid needle indicator
     if (latestReading.hasPitch)
     {
         const float clampedCents = static_cast<float>(std::clamp(latestReading.smoothedCents, -50.0, 50.0));
         const float needleX = bar.getX() + ((clampedCents + 50.0f) / 100.0f) * bar.getWidth();
 
         g.setColour(noteColor);
-        g.fillRoundedRectangle(needleX - 2.5f, bar.getY() + 3.0f, 5.0f, bar.getHeight() - 20.0f, 2.0f);
+        g.fillRoundedRectangle(needleX - 2.5f, bar.getY() + 3.0f, 5.0f, bar.getHeight() - 22.0f, 1.5f);
     }
 }
 
 void OmniTuneComponent::paintStrobeStrip(juce::Graphics& g, juce::Rectangle<float> area) const
 {
-    g.setColour(colors::kPanel);
-    g.fillRoundedRectangle(area, 6.0f);
-    g.setColour(colors::kPanelBorder);
-    g.drawRoundedRectangle(area, 6.0f, 1.0f);
+    g.setColour(ds::color::kBgPanel);
+    g.fillRoundedRectangle(area, ds::metrics::kRadius);
+    g.setColour(ds::color::kBorder);
+    g.drawRoundedRectangle(area.reduced(0.5f), ds::metrics::kRadius, 1.0f);
 
-    g.setColour(colors::kTextSecondary);
-    g.setFont(juce::FontOptions(11.5f));
-    g.drawText(juce::String::fromUTF8("Estroboscopio digital (se detiene al coincidir con la frecuencia objetivo)"),
-               area.withHeight(18.0f).reduced(10.0f, 2.0f),
+    g.setColour(ds::color::kTextSecondary);
+    g.setFont(ds::monoFont(10.5f, true));
+    g.drawText(juce::String::fromUTF8("ESTROBOSCOPIO DE FASE (se detiene al coincidir con la frecuencia objetivo)"),
+               area.withHeight(20.0f).reduced(12.0f, 2.0f),
                juce::Justification::centredLeft);
 
-    const auto strip = area.reduced(12.0f, 0.0f).withY(area.getY() + 20.0f).withHeight(area.getHeight() - 28.0f);
+    const auto strip = area.reduced(12.0f, 0.0f).withY(area.getY() + 22.0f).withHeight(area.getHeight() - 30.0f);
     g.saveState();
     g.reduceClipRegion(strip.toNearestInt());
 
-    g.setColour(colors::kBackground);
+    g.setColour(ds::color::kBgInset);
     g.fillRect(strip);
 
     // 16 repeating strobe segments shifted directly by latestReading.strobePhaseCycles (§10.2)
@@ -293,13 +307,13 @@ void OmniTuneComponent::paintStrobeStrip(juce::Graphics& g, juce::Rectangle<floa
     const float phaseOffsetPx = static_cast<float>(latestReading.strobePhaseCycles) * cellWidth;
 
     const juce::Colour litColor = !latestReading.hasPitch
-        ? colors::kPanelBorder
-        : (latestReading.inTune ? colors::kOkGreen : colors::kAmber);
+        ? ds::color::kBorder
+        : (latestReading.inTune ? ds::color::kOkGreen : ds::color::kAccentCopper);
 
     for (int i = -1; i <= kNumCells + 1; ++i)
     {
         const float x = strip.getX() + static_cast<float>(i) * cellWidth + phaseOffsetPx;
-        g.setColour(litColor.withAlpha(latestReading.hasPitch ? 0.85f : 0.35f));
+        g.setColour(litColor.withAlpha(latestReading.hasPitch ? 0.88f : 0.25f));
         g.fillRoundedRectangle(x, strip.getY() + 3.0f, cellWidth * 0.48f, strip.getHeight() - 6.0f, 2.0f);
     }
 
@@ -350,13 +364,12 @@ void OmniTuneComponent::resized()
     refToneToggle.setBounds(row2.removeFromLeft(195));
 
     b.removeFromTop(12);
-    meterArea = b.removeFromTop(178);
+    stringButtonsArea = b.removeFromBottom(54);
+    b.removeFromBottom(10);
+    strobeArea = b.removeFromBottom(76);
+    b.removeFromBottom(10);
+    meterArea = b;
 
-    b.removeFromTop(10);
-    strobeArea = b.removeFromTop(62);
-
-    b.removeFromTop(10);
-    stringButtonsArea = b.removeFromTop(48);
     if (!stringButtons.empty())
     {
         const int count = static_cast<int>(stringButtons.size());

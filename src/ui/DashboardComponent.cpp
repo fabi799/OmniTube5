@@ -359,12 +359,12 @@ void DashboardComponent::paint(juce::Graphics& g)
             }
 
             g.setColour(fillCol);
-            g.fillRoundedRectangle(led, 6.0f);
-            g.setColour(isActive ? colors::kTextPrimary : colors::kPanelBorder);
-            g.drawRoundedRectangle(led, 6.0f, isActive ? 1.5f : 1.0f);
+            g.fillRoundedRectangle(led, ds::metrics::kRadius);
+            g.setColour(isActive ? ds::color::kTextPrimary : ds::color::kBorder);
+            g.drawRoundedRectangle(led, ds::metrics::kRadius, isActive ? 1.5f : 1.0f);
 
-            g.setColour(isActive ? colors::kBackground : colors::kTextSecondary);
-            g.setFont(juce::FontOptions(14.0f, juce::Font::bold));
+            g.setColour(isActive ? ds::color::kBgInset : ds::color::kTextSecondary);
+            g.setFont(ds::monoFont(16.0f, true));
             const juce::String label = latestMetroTelemetry.inCountIn && isActive
                 ? ("CI " + juce::String(b + 1))
                 : juce::String(b + 1);
@@ -375,11 +375,11 @@ void DashboardComponent::paint(juce::Graphics& g)
 
 void DashboardComponent::resized()
 {
-    auto b = getLocalBounds().reduced(14);
+    auto b = getLocalBounds().reduced(16);
 
-    // Top row: 3 equal status cards
-    auto topRow = b.removeFromTop(165);
-    const int cardGap = 12;
+    // Compact studio status strip (replaces oversized generic AI dashboard cards)
+    auto topRow = b.removeFromTop(136);
+    const int cardGap = 10;
     const int cardW = (topRow.getWidth() - cardGap * 2) / 3;
 
     audioCardBounds = topRow.removeFromLeft(cardW);
@@ -389,58 +389,58 @@ void DashboardComponent::resized()
     tunerCardBounds = topRow;
 
     {
-        auto inner = audioCardBounds.reduced(12);
-        audioCardTitle.setBounds(inner.removeFromTop(22));
+        auto inner = audioCardBounds.reduced(12, 10);
+        audioCardTitle.setBounds(inner.removeFromTop(20));
         inner.removeFromTop(4);
-        audioCardButton.setBounds(inner.removeFromBottom(28).removeFromLeft(165));
-        inner.removeFromBottom(6);
+        audioCardButton.setBounds(inner.removeFromBottom(26).removeFromLeft(160));
+        inner.removeFromBottom(4);
         audioCardBody.setBounds(inner);
     }
 
     {
-        auto inner = rigCardBounds.reduced(12);
-        rigCardTitle.setBounds(inner.removeFromTop(22));
+        auto inner = rigCardBounds.reduced(12, 10);
+        rigCardTitle.setBounds(inner.removeFromTop(20));
         inner.removeFromTop(4);
-        auto btnRow = inner.removeFromBottom(28);
-        rigOpenTabButton.setBounds(btnRow.removeFromLeft(80));
+        auto btnRow = inner.removeFromBottom(26);
+        rigOpenTabButton.setBounds(btnRow.removeFromLeft(74));
         btnRow.removeFromLeft(6);
-        rigOpenEditorButton.setBounds(btnRow.removeFromLeft(95));
+        rigOpenEditorButton.setBounds(btnRow.removeFromLeft(90));
         btnRow.removeFromLeft(6);
         rigMySoundsButton.setBounds(btnRow);
-        inner.removeFromBottom(6);
+        inner.removeFromBottom(4);
         rigCardBody.setBounds(inner);
     }
 
     {
-        auto inner = tunerCardBounds.reduced(12);
-        tunerCardTitle.setBounds(inner.removeFromTop(22));
+        auto inner = tunerCardBounds.reduced(12, 10);
+        tunerCardTitle.setBounds(inner.removeFromTop(20));
         inner.removeFromTop(4);
-        tunerOpenButton.setBounds(inner.removeFromBottom(28).removeFromLeft(150));
-        inner.removeFromBottom(6);
+        tunerOpenButton.setBounds(inner.removeFromBottom(26).removeFromLeft(145));
+        inner.removeFromBottom(4);
         tunerCardBody.setBounds(inner);
     }
 
-    b.removeFromTop(14);
+    b.removeFromTop(12);
 
-    // Bottom panel: Sample-clock Metronome
+    // Spacious full-height Studio Metronome panel
     metroPanelBounds = b;
-    auto mInner = metroPanelBounds.reduced(14);
+    auto mInner = metroPanelBounds.reduced(16, 14);
 
     metroHeaderLabel.setBounds(mInner.removeFromTop(24));
-    mInner.removeFromTop(10);
+    mInner.removeFromTop(12);
 
-    auto row1 = mInner.removeFromTop(34);
-    metroStartStopButton.setBounds(row1.removeFromLeft(130));
+    auto row1 = mInner.removeFromTop(36);
+    metroStartStopButton.setBounds(row1.removeFromLeft(136));
     row1.removeFromLeft(8);
-    metroTapButton.setBounds(row1.removeFromLeft(105));
+    metroTapButton.setBounds(row1.removeFromLeft(110));
     row1.removeFromLeft(10);
-    metroBpmMinusButton.setBounds(row1.removeFromLeft(42));
+    metroBpmMinusButton.setBounds(row1.removeFromLeft(44));
     row1.removeFromLeft(4);
-    metroBpmPlusButton.setBounds(row1.removeFromLeft(42));
-    row1.removeFromLeft(8);
+    metroBpmPlusButton.setBounds(row1.removeFromLeft(44));
+    row1.removeFromLeft(10);
     metroBpmSlider.setBounds(row1);
 
-    mInner.removeFromTop(10);
+    mInner.removeFromTop(12);
     auto row2 = mInner.removeFromTop(28);
     metroTimeSigLabel.setBounds(row2.removeFromLeft(68));
     metroTimeSigBox.setBounds(row2.removeFromLeft(90));
@@ -453,7 +453,7 @@ void DashboardComponent::resized()
     metroCountInLabel.setBounds(row2.removeFromLeft(68));
     metroCountInBox.setBounds(row2);
 
-    mInner.removeFromTop(10);
+    mInner.removeFromTop(12);
     auto row3 = mInner.removeFromTop(28);
     metroSwingLabel.setBounds(row3.removeFromLeft(55));
     metroSwingSlider.setBounds(row3.removeFromLeft(260));
@@ -461,7 +461,7 @@ void DashboardComponent::resized()
     metroVolLabel.setBounds(row3.removeFromLeft(68));
     metroVolSlider.setBounds(row3.removeFromLeft(260));
 
-    mInner.removeFromTop(14);
-    beatStripBounds = mInner.removeFromTop(42);
+    mInner.removeFromTop(18);
+    beatStripBounds = mInner.removeFromTop(std::clamp(mInner.getHeight(), 56, 110));
 }
 } // namespace omnitube::ui

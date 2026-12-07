@@ -79,6 +79,21 @@ AppSettingsData AppSettings::load() const
             data.installUpdatesOnExit = static_cast<bool>(obj->getProperty("installUpdatesOnExit"));
         if (obj->hasProperty("customUpdateManifestUrl"))
             data.customUpdateManifestUrl = obj->getProperty("customUpdateManifestUrl").toString().trim();
+
+        if (obj->hasProperty("lastActiveModule"))
+            data.lastActiveModule = std::clamp(static_cast<int>(obj->getProperty("lastActiveModule")), 0, 7);
+        if (obj->hasProperty("windowWidth"))
+            data.windowWidth = std::clamp(static_cast<int>(obj->getProperty("windowWidth")), 1024, 3840);
+        if (obj->hasProperty("windowHeight"))
+            data.windowHeight = std::clamp(static_cast<int>(obj->getProperty("windowHeight")), 660, 2160);
+        if (obj->hasProperty("windowX"))
+            data.windowX = static_cast<int>(obj->getProperty("windowX"));
+        if (obj->hasProperty("windowY"))
+            data.windowY = static_cast<int>(obj->getProperty("windowY"));
+        if (obj->hasProperty("inspectorVisible"))
+            data.inspectorVisible = static_cast<bool>(obj->getProperty("inspectorVisible"));
+        if (obj->hasProperty("sidebarCollapsed"))
+            data.sidebarCollapsed = static_cast<bool>(obj->getProperty("sidebarCollapsed"));
     }
 
     return data;
@@ -104,6 +119,13 @@ bool AppSettings::save(const AppSettingsData& data) const
     obj->setProperty("checkUpdatesOnStartup", data.checkUpdatesOnStartup);
     obj->setProperty("installUpdatesOnExit", data.installUpdatesOnExit);
     obj->setProperty("customUpdateManifestUrl", data.customUpdateManifestUrl.trim());
+    obj->setProperty("lastActiveModule", std::clamp(data.lastActiveModule, 0, 7));
+    obj->setProperty("windowWidth", std::clamp(data.windowWidth, 1024, 3840));
+    obj->setProperty("windowHeight", std::clamp(data.windowHeight, 660, 2160));
+    obj->setProperty("windowX", data.windowX);
+    obj->setProperty("windowY", data.windowY);
+    obj->setProperty("inspectorVisible", data.inspectorVisible);
+    obj->setProperty("sidebarCollapsed", data.sidebarCollapsed);
 
     return RecoveryJournal::writeAtomicTextFile(getSettingsFile(), juce::JSON::toString(juce::var(obj.release()), false));
 }

@@ -45,36 +45,52 @@ void ToneLabComponent::SpectrumAndScopeCanvas::paint(juce::Graphics& g)
     auto scopeArea = bottomRow.removeFromLeft(bottomRow.getWidth() / 2).reduced(2);
     auto spectroArea = bottomRow.reduced(2);
 
-    // --- 1. FFT Spectrum ---
-    g.setColour(colors::kPanel);
-    g.fillRoundedRectangle(fftArea.toFloat(), 6.0f);
-    g.setColour(colors::kPanelBorder);
-    g.drawRoundedRectangle(fftArea.toFloat(), 6.0f, 1.0f);
+    // --- 1. FFT Spectrum (FabFilter / iZotope calibrated Slate & Copper styling) ---
+    g.setColour(ds::color::kBgInset);
+    g.fillRoundedRectangle(fftArea.toFloat(), ds::metrics::kRadius);
+    g.setColour(ds::color::kBorder);
+    g.drawRoundedRectangle(fftArea.toFloat().reduced(0.5f), ds::metrics::kRadius, 1.0f);
 
-    const float fLeft = static_cast<float>(fftArea.getX() + 34);
-    const float fTop = static_cast<float>(fftArea.getY() + 8);
-    const float fW = static_cast<float>(std::max(10, fftArea.getWidth() - 42));
-    const float fH = static_cast<float>(std::max(10, fftArea.getHeight() - 24));
+    const float fLeft = static_cast<float>(fftArea.getX() + 42);
+    const float fTop = static_cast<float>(fftArea.getY() + 14);
+    const float fW = static_cast<float>(std::max(10, fftArea.getWidth() - 52));
+    const float fH = static_cast<float>(std::max(10, fftArea.getHeight() - 32));
 
-    // Grid lines
-    g.setColour(colors::kPanelBorder.withAlpha(0.6f));
-    g.setFont(juce::FontOptions(10.5f));
+    // Calibrated dBFS & Hz gridlines
+    g.setFont(ds::monoFont(10.0f, false));
     for (int db : { 0, -20, -40, -60, -80, -100 })
     {
         const float y = mapDbToY(static_cast<float>(db), fTop, fH);
+        g.setColour(ds::color::kBorderSubtle);
         g.drawHorizontalLine(static_cast<int>(y), fLeft, fLeft + fW);
-        g.setColour(colors::kTextSecondary);
-        g.drawText(juce::String(db), fftArea.getX() + 2, static_cast<int>(y - 6), 30, 12, juce::Justification::centredRight);
-        g.setColour(colors::kPanelBorder.withAlpha(0.6f));
+        g.setColour(ds::color::kTextMuted);
+        g.drawText(juce::String(db) + " dB", fftArea.getX() + 2, static_cast<int>(y - 6), 38, 12, juce::Justification::centredRight);
     }
     for (float hz : { 50.0f, 100.0f, 250.0f, 500.0f, 1000.0f, 2500.0f, 5000.0f, 10000.0f })
     {
         const float x = mapFreqToX(hz, fLeft, fW, logScale);
+        g.setColour(ds::color::kBorderSubtle);
         g.drawVerticalLine(static_cast<int>(x), fTop, fTop + fH);
-        g.setColour(colors::kTextSecondary);
-        const juce::String lbl = (hz >= 1000.0f) ? (juce::String(hz / 1000.0f, 1) + "k") : juce::String(static_cast<int>(hz));
-        g.drawText(lbl, static_cast<int>(x - 16), static_cast<int>(fTop + fH + 2), 32, 12, juce::Justification::centred);
-        g.setColour(colors::kPanelBorder.withAlpha(0.6f));
+        g.setColour(ds::color::kTextMuted);
+        const juce::String lbl = (hz >= 1000.0f) ? (juce::String(hz / 1000.0f, 1) + "kHz") : (juce::String(static_cast<int>(hz)) + "Hz");
+        g.drawText(lbl, static_cast<int>(x - 22), static_cast<int>(fTop + fH + 3), 44, 12, juce::Justification::centred);
+    }
+
+    // Legend & empty-state guard (§10.8)
+    g.setFont(ds::monoFont(10.5f, true));
+    g.setColour(ds::color::kTextSecondary);
+    g.drawText("FFT ESPECTRO (dBFS / Hz)  |  DI [Verde]  Wet [Cobre]",
+               fftArea.reduced(10, 2).withHeight(14), juce::Justification::topRight);
+
+    const bool hasAnyCurve = (showDi && !diSpec.frequenciesHz.empty())
+                          || (showWet && !wetSpec.frequenciesHz.empty())
+                          || !pickupSnapshots.empty();
+    if (!hasAnyCurve)
+    {
+        g.setFont(ds::uiFont(12.5f, false));
+        g.setColour(ds::color::kTextMuted);
+        g.drawText(juce::String::fromUTF8("Sin señal activa — conecta tu guitarra o desactiva MUTE para medir espectro real."),
+                   fftArea.reduced(40, 20), juce::Justification::centred);
     }
 
     auto drawCurve = [&](const std::vector<float>& freqs, const std::vector<float>& mags, juce::Colour col, float stroke)
@@ -124,10 +140,10 @@ void ToneLabComponent::SpectrumAndScopeCanvas::paint(juce::Graphics& g)
     }
 
     // --- 2. Triggered Oscilloscope ---
-    g.setColour(colors::kPanel);
-    g.fillRoundedRectangle(scopeArea.toFloat(), 6.0f);
-    g.setColour(colors::kPanelBorder);
-    g.drawRoundedRectangle(scopeArea.toFloat(), 6.0f, 1.0f);
+    g.setColour(ds::color::kBgInset);
+    g.fillRoundedRectangle(scopeArea.toFloat(), ds::metrics::kRadius);
+    g.setColour(ds::color::kBorder);
+    g.drawRoundedRectangle(scopeArea.toFloat().reduced(0.5f), ds::metrics::kRadius, 1.0f);
 
     const float sMidY = static_cast<float>(scopeArea.getCentreY());
     const float sHalfH = static_cast<float>(scopeArea.getHeight()) * 0.42f;
@@ -156,10 +172,10 @@ void ToneLabComponent::SpectrumAndScopeCanvas::paint(juce::Graphics& g)
                scopeArea.reduced(6, 2), juce::Justification::topLeft);
 
     // --- 3. Rolling Spectrogram ---
-    g.setColour(colors::kPanel);
-    g.fillRoundedRectangle(spectroArea.toFloat(), 6.0f);
-    g.setColour(colors::kPanelBorder);
-    g.drawRoundedRectangle(spectroArea.toFloat(), 6.0f, 1.0f);
+    g.setColour(ds::color::kBgInset);
+    g.fillRoundedRectangle(spectroArea.toFloat(), ds::metrics::kRadius);
+    g.setColour(ds::color::kBorder);
+    g.drawRoundedRectangle(spectroArea.toFloat().reduced(0.5f), ds::metrics::kRadius, 1.0f);
 
     if (!spectrogramRows.empty())
     {

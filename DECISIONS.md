@@ -68,4 +68,22 @@ Registro de decisiones arquitectónicas (ADR). Estado actual: **ADR-0001 ACCEPTE
   - Los binarios sin certificado Authenticode de confianza pública mostrarán advertencias de **Windows SmartScreen**.
   - Las claves privadas de firma ECDSA P-256 se generan y almacenan exclusivamente fuera del repositorio (`%USERPROFILE%\.omnitube5-signing\`).
 
+## ADR-0003 — Rediseño profesional de interfaz: sistema *Slate & Copper Studio Workstation*
+
+- **Estado**: **ACCEPTED** (2026-12-07).
+- **Tareas**: `UI-000`–`UI-080` (`REDESIGN_SPEC.md`).
+- **Investigación real en Internet (§3)**:
+  - **Estaciones de guitarra (`Neural DSP`, `Guitar Rig 7`, `Helix Native`, `AmpliTube 5`)**: `Neural DSP` destaca por cero ruido visual y flujo *plug-and-play* inmediato; `Helix Native` aporta el diagrama de bloques lineal de la cadena de señal (`DI -> Procesador -> Salida`); `Guitar Rig 7` destaca por su navegador basado en etiquetas/filtros rápidos; `AmpliTube 5` advierte del riesgo de congestión cuando se abusa de texturas densas y textos diminutos.
+  - **DAWs e instrumentación técnica (`Bitwig Studio`, `DaVinci Resolve`, `FabFilter`, `iZotope`)**: arquitectura de 4 zonas (barra superior utilitaria fina, rail lateral estable, área de trabajo central limpia e inspector contextual colapsable a la derecha), medidores de alta precisión con *peak-hold* y clic para resetear *clip*, espectros con rejilla calibrada dBFS/Hz y fondos oscuros neutros de baja fatiga visual donde el color se reserva para estados reales.
+  - **Afinadores de precisión (`Peterson StroboSoft`, `TC Electronic PolyTune`)**: enfoque híbrido combinando la macro-legibilidad instantánea de nota/desviación de PolyTune con la precisión continua sin saltos del estroboscopio de fase de Peterson.
+- **Auditoría previa al rediseño (`dd434c7`) y métricas baseline (§4, §13.3)**:
+  - Problemas detectados: `OmniLookAndFeel.cpp` casi por defecto (17 líneas), 8 pestañas horizontales en la parte superior más sub-pestañas anidadas, barra de título gigante repitiendo el nombre, 3 tarjetas genéricas en `Inicio`, medidores DI/OUT en texto plano en lugar de barras LED con *peak-hold*, ausencia de persistencia de ventana/módulo/inspector y temporizador a 30 Hz reconstruyendo textos de pestañas ocultas incluso minimizado.
+  - **Baseline real medido (`dist/stable/OmniTube5.exe` en Windows 11 x64, i5-14600K)**: `BootMs = 1840 ms`, `WorkingSet = 135.84 MB`, `PrivateMemory = 160.74 MB`, `IdleCpu = 0.77 %` (`765.6 ms` de CPU en 5 s de reposo).
+- **Dirección visual seleccionada (§6, §7, §8)**:
+  - Híbrido coherente **Slate & Copper Studio Workstation** (Propuestas A + B + C): paleta `#181A1B` / `#232627` / `#2D3031` / `#35393A` / `#3C4142`, texto `#E1E3DF` / `#A0A7A5`, acento cobre moderado `#C18B59`, estados semánticos `#86A878` / `#D4B16A` / `#C46D65` / `#7296B1` acompañados siempre de texto/símbolo; radios de `3 px` sin botones píldora ni degradados decorativos.
+  - Tipografía nativa Windows verificada localmente: `Segoe UI` / `Segoe UI Semibold` para interfaz y `Cascadia Mono` (fallback `Consolas`) para cifras tabulares (dBFS, Hz, cents, BPM, latencia).
+  - Iconografía 100 % vectorial propia mediante `juce::Path` (`StudioIcon`), cero emojis y cero dependencias externas nuevas.
+  - Framework conservado: **JUCE 9.0.6 nativo** (sin cambios de framework ni pérdida de funcionalidades).
+
+
 

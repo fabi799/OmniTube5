@@ -106,6 +106,21 @@ Registro real de comprobaciones, compilaciones y pruebas ejecutadas. Ningún res
 - **Regresión VST3 real (`OmniTube5Vst3Probe.exe`)**: **PASS** contra `AmpliTube 5.vst3` v5.10.9 (`13752` bytes, `7` muestras de latencia, `deltaRMS = 0.00 dB`).
 - **Arranque real GUI**: `build\Debug\OmniTube5.exe` (`PID=2884`) y `dist\stable\OmniTube5.exe` (`PID=9044`) -> **PASS** (`GUI OK`, `Responding=True`).
 
+### Rediseño profesional *Slate & Copper* (`UI-000`–`UI-080`, `REDESIGN_SPEC.md`) (2026-12-07)
+- **Debug WASAPI + Tests**: **PASS** (**55/55 suites, 0 fallos, `1.82 s`**), incluyendo nueva prueba de persistencia y clamping seguro de geometría/módulo/inspector (`AppSettings v2 UI layout persistence`).
+- **Release ASIO (`-PromoteStable`) + Tests**: **PASS** (**55/55 suites, 0 fallos, `0.60 s`**).
+- **Empaquetado Release (`scripts/package.ps1 -Config Release -Channel development`)**: **PASS** (`OmniTube5-0.1.0-dev-win-x64-portable.zip`, SHA-256 `89969bda85a880501827d506c29834d92b98808105e97c86b89008ed55a78200`, más instalador ZIP, `update-manifest.json`, `SHA256SUMS.txt`).
+- **Regresión VST3 real (`OmniTube5Vst3Probe.exe`)**: **PASS** contra `AmpliTube 5.vst3` v5.10.9 (`13752` bytes, `7` muestras de latencia, `deltaRMS = 0.00 dB`).
+- **Validación visual automatizada sanitizada (`--capture-ui`, `C:\Users\Public\OmniTube5_Demo`)**:
+  - Capturas `before/` (`1920×1080`), `after/` (`1920×1080`, 8 módulos), `validation/1280x720/` (8 módulos) y `validation/2560x1440/` (8 módulos).
+  - Defectos detectados y corregidos tras inspección visual real: (1) `drawTabAreaBehindFrontButton` ocultaba sub-pestañas inactivas, (2) contraste bajo en botón deshabilitado con texto oscuro, (3) 2 guiones `—` sin `fromUTF8`, (4) ruta temporal `%TEMP%` exponiendo nombre corto de usuario -> sustituida por `C:\Users\Public\OmniTube5_Demo`.
+- **Comparativa real de rendimiento (Windows 11 x64, i5-14600K, `dist\stable\OmniTube5.exe`, ventana activa en reposo 5 s)**:
+  - **Tiempo de arranque**: `1840 ms` (antes) → **`1834 ms`** (después)
+  - **RAM Working Set**: `135.84 MB` (antes) → **`137.32 MB`** (después)
+  - **RAM Privada**: `160.74 MB` (antes) → **`157.03 MB`** (después, `−3.71 MB`)
+  - **CPU en reposo (5 s)**: `0.77 %` / `765.6 ms` (antes) → **`0.31 %` / `312.5 ms`** (después, **`−59.7 %`**)
+  - *Nota*: GPU/VRAM en reposo y latencia/XRuns reales con Behringer UMC204HD requieren verificación física local del usuario.
+
 ### Fase 8 (`OMNI-080` — Looper, Reamping, MIDI, Mástil/Teoría y Expresión) (2026-12-07)
 - **Debug WASAPI + Tests**: **PASS** (**46/46 suites, 0 fallos, `1.21 s`**):
   - `LooperEngineTests`: Record -> Play -> Overdub -> Undo exacto, Mute, exportación WAV 24-bit legible.
@@ -132,3 +147,18 @@ Registro real de comprobaciones, compilaciones y pruebas ejecutadas. Ningún res
 - **Prueba E2E real de instalador, firma ECDSA P-256, actualización y desinstalación (`%TEMP%`, `-NoShortcuts -SkipRegistry`)**: **PASS** (`sign-manifest.ps1` -> `install.ps1` v1 -> actualización v2 con `RollbackBackup=True`, `ManualInstalled=True` -> `uninstall.ps1` con `BinariesRemoved=True`, `UserDataPreserved=True`).
 - **Regresión VST3 real (`OmniTube5Vst3Probe.exe`)**: **PASS** contra `AmpliTube 5.vst3` v5.10.9 (`13752` bytes, `7` muestras de latencia, `deltaRMS = 0.00 dB`).
 - **Arranque real GUI**: `build\Debug\OmniTube5.exe` (`PID=2884`) y `dist\stable\OmniTube5.exe` (`PID=9044`) -> **PASS** (`GUI OK`, `Responding=True`).
+
+### Rediseño profesional *Slate & Copper* (`UI-000`–`UI-080`, `REDESIGN_SPEC.md`) (2026-12-07)
+- **Debug WASAPI + Tests**: **PASS** (**55/55 suites, 0 fallos, `1.82 s`**), incluyendo nueva prueba de persistencia y clamping seguro de geometría/módulo/inspector (`AppSettings v2 UI layout persistence`).
+- **Release ASIO (`-PromoteStable`) + Tests**: **PASS** (**55/55 suites, 0 fallos, `0.60 s`**).
+- **Empaquetado Release (`scripts/package.ps1 -Config Release -Channel development`)**: **PASS** (`OmniTube5-0.1.0-dev-win-x64-portable.zip`, SHA-256 `89969bda85a880501827d506c29834d92b98808105e97c86b89008ed55a78200`, más instalador ZIP, `update-manifest.json`, `SHA256SUMS.txt`).
+- **Regresión VST3 real (`OmniTube5Vst3Probe.exe`)**: **PASS** contra `AmpliTube 5.vst3` v5.10.9 (`13752` bytes, `7` muestras de latencia, `deltaRMS = 0.00 dB`).
+- **Validación visual automatizada sanitizada (`--capture-ui`, `C:\Users\Public\OmniTube5_Demo`)**:
+  - Capturas `before/` (`1920×1080`), `after/` (`1920×1080`, 8 módulos), `validation/1280x720/` (8 módulos) y `validation/2560x1440/` (8 módulos).
+  - Defectos detectados y corregidos tras inspección visual real: (1) `drawTabAreaBehindFrontButton` ocultaba sub-pestañas inactivas, (2) contraste bajo en botón deshabilitado con texto oscuro, (3) 2 guiones `—` sin `fromUTF8`, (4) ruta temporal `%TEMP%` exponiendo nombre corto de usuario -> sustituida por `C:\Users\Public\OmniTube5_Demo`.
+- **Comparativa real de rendimiento (Windows 11 x64, i5-14600K, `dist\stable\OmniTube5.exe`, ventana activa en reposo 5 s)**:
+  - **Tiempo de arranque**: `1840 ms` (antes) → **`1834 ms`** (después)
+  - **RAM Working Set**: `135.84 MB` (antes) → **`137.32 MB`** (después)
+  - **RAM Privada**: `160.74 MB` (antes) → **`157.03 MB`** (después, `−3.71 MB`)
+  - **CPU en reposo (5 s)**: `0.77 %` / `765.6 ms` (antes) → **`0.31 %` / `312.5 ms`** (después, **`−59.7 %`**)
+  - *Nota*: GPU/VRAM en reposo y latencia/XRuns reales con Behringer UMC204HD requieren verificación física local del usuario.

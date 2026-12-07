@@ -8,6 +8,7 @@
 #include "scenes/SceneManager.h"
 #include "tuner/OmniTuneEngine.h"
 #include "ui/DashboardComponent.h"
+#include "ui/DesignSystem.h"
 #include "ui/MySoundsComponent.h"
 #include "ui/OmniLookAndFeel.h"
 #include "ui/OmniTuneComponent.h"
@@ -15,15 +16,22 @@
 #include "ui/PracticeComponent.h"
 #include "ui/SettingsComponent.h"
 #include "ui/StudioAndTheoryComponent.h"
+#include "ui/StudioWidgets.h"
 #include "ui/ToneLabComponent.h"
 
 #include <juce_audio_utils/juce_audio_utils.h>
 #include <juce_gui_basics/juce_gui_basics.h>
 
+#include <array>
 #include <memory>
 
 namespace omnitube::ui
 {
+// 4-Zone Slate & Copper Studio Workstation Shell (REDESIGN_SPEC.md §9, §10.2, ADR-0003):
+// - Top Utility Bar (38 px): Scene badge, Audio/SR/Buffer/Latency pill, AmpliTube pill, Quick Metronome, Compact, Inspector
+// - Left Navigation Rail (SidebarNav): Rig, Mis sonidos, OmniTune, Inicio, Práctica y Grabación, Tone Lab y Guitarra, Estudio y Teoría, Ajustes
+// - Central Workspace + Collapsible Right Contextual Inspector (on Rig)
+// - Persistent Bottom Audio Strip (52 px): Isolated Guitar Input, LED DI/OUT meters with peak-hold & CLIP reset, Bypass, MUTE, Monitor SW, Compact Tuner
 class MainComponent final : public juce::Component,
                             private juce::Timer
 {
@@ -41,9 +49,27 @@ public:
     void resized() override;
     bool keyPressed(const juce::KeyPress& key) override;
 
+    // Sanitized multi-module screenshot capture for automated visual validation (REDESIGN_SPEC.md §16)
+    void captureAllModulesToDirectory(const juce::File& outputDir, int width, int height);
+
 private:
+    enum ModuleIndex
+    {
+        kModRig = 0,
+        kModSounds = 1,
+        kModTuner = 2,
+        kModHome = 3,
+        kModPractice = 4,
+        kModToneLab = 5,
+        kModStudio = 6,
+        kModSettings = 7,
+        kModCount = 8
+    };
+
     void timerCallback() override;
-    void layoutRigTab();
+    void selectModule(int index, bool persist = true);
+    void layoutRigWorkspace();
+    void layoutRigInspector();
     void openAudioSettingsDialog();
     void updateMuteVisualState();
     void updateControlStates();
@@ -79,72 +105,78 @@ private:
     juce::String activeSceneName { "Ninguna" };
     juce::String rigStatusMessage;
     bool safeModeBannerVisible = false;
+    int activeModuleIndex = kModRig;
 
     OmniLookAndFeel lookAndFeel;
     juce::TooltipWindow tooltipWindow { this, 550 };
 
-    // Persistent Master Safety Bar (always visible across all tabs — §7, §19)
-    juce::Label titleLabel;
-    juce::Label versionLabel;
+    // 1. Top Utility Bar (38 px)
+    juce::Label brandLabel;
+    StatusPill scenePill { "Escena: Ninguna", StudioIconType::sounds };
+    StatusPill audioPill { "Audio: Sin abrir", StudioIconType::audio };
+    StatusPill pluginPill { "AmpliTube 5: No cargado", StudioIconType::plugin };
+    StatusPill metroPill { "Click: OFF (120 BPM)", StudioIconType::metronome };
+    juce::TextButton compactToggleButton;
+    juce::TextButton inspectorToggleButton;
+
+    // Safe Mode recovery banner (§32.1)
     juce::Label safeModeBanner;
     juce::TextButton safeModeRestoreButton;
     juce::TextButton safeModeContinueButton;
 
-    juce::TextButton emergencyMuteButton;
-    juce::TextButton audioSettingsButton;
-    juce::TextButton resetClipButton;
-    juce::Label guitarInputLabel;
-    juce::ComboBox guitarInputBox;
-    juce::StringArray lastInputChannelNames;
-    juce::Label diMeterLabel;
-    juce::Label outMeterLabel;
-    juce::Label compactTunerLabel;
-    juce::ToggleButton monitorToggle;
+    // 2. Left Navigation Rail
+    SidebarNav sidebarNav;
 
-    // Real operational tabs only: Inicio, Rig / AmpliTube, Mis sonidos, OmniTune, Práctica y Grabación, Ajustes (§19)
-    juce::TabbedComponent tabs { juce::TabbedButtonBar::TabsAtTop };
-    DashboardComponent dashboardComponent;
-    juce::Component rigTabContent;
+    // 3. Central Workspace Modules (8 real modules, zero hidden rendering waste)
+    juce::Component rigWorkspace;
     MySoundsComponent mySoundsComponent;
     tuner::OmniTuneEngine omniTuneEngine;
     OmniTuneComponent omniTuneComponent;
+    DashboardComponent dashboardComponent;
     PracticeComponent practiceComponent;
     ToneLabComponent toneLabComponent;
     StudioAndTheoryComponent studioAndTheoryComponent;
     SettingsComponent settingsComponent;
+    std::array<juce::Component*, kModCount> moduleComponents {};
 
-    // Tab 1 (Rig / AmpliTube) controls
-    juce::Label inputGainLabel;
-    juce::Slider inputGainSlider;
-    juce::Label outputGainLabel;
-    juce::Slider outputGainSlider;
-
-    juce::Label rigHeaderLabel;
+    // Rig Central Workspace controls
+    SignalChainWidget signalChainWidget;
+    StudioKnob inputGainKnob { "ENTRADA DI", 0.0, 2.0, 0.01, 1.0, "x" };
+    StudioKnob outputGainKnob { "SALIDA MASTER", 0.0, 1.5, 0.01, 0.25, "x" };
     juce::TextButton loadVst3Button;
-    juce::TextButton unloadVst3Button;
     juce::TextButton openEditorButton;
+    juce::TextButton unloadVst3Button;
     juce::ToggleButton bypassVst3Toggle;
     juce::TextButton restoreSnapshotButton;
-    juce::ToggleButton autoRestoreLastSceneToggle;
     juce::Label rigStatusLabel;
+    juce::Label audioDeviceInfoLabel;
+    juce::Label ampliTubeStatusLabel;
 
-    // §9.4 / §9.6 "Guardar sonido en OmniTube" inline form
-    juce::Label saveSectionLabel;
+    // 4. Collapsible Right Contextual Inspector (on Rig)
+    juce::Component rigInspector;
+    juce::Label inspectorHeaderLabel;
     juce::TextEditor sceneNameInput;
     juce::ComboBox sceneCategoryBox;
     juce::ComboBox sceneTuningBox;
     juce::TextEditor presetHintInput;
     juce::TextEditor sceneNotesInput;
     juce::TextButton saveSoundButton;
-
-    // Standalone handoff & read-only folders (§8.1, §9.2)
+    juce::ToggleButton autoRestoreLastSceneToggle;
+    juce::Label standaloneHeaderLabel;
     juce::TextButton launchStandaloneButton;
     juce::TextButton reclaimAudioButton;
     juce::TextButton openInstallFolderButton;
     juce::TextButton openPresetsFolderButton;
 
-    // Live audio & AmpliTube telemetry
-    juce::Label audioDeviceInfoLabel;
-    juce::Label ampliTubeStatusLabel;
+    // 5. Persistent Bottom Audio Strip (52 px)
+    juce::Label guitarInputLabel;
+    juce::ComboBox guitarInputBox;
+    juce::StringArray lastInputChannelNames;
+    LevelMeterWidget diMeter { "DI" };
+    LevelMeterWidget outMeter { "OUT" };
+    juce::TextButton quickBypassButton;
+    juce::TextButton emergencyMuteButton;
+    juce::ToggleButton monitorToggle;
+    juce::TextButton compactTunerButton;
 };
 } // namespace omnitube::ui

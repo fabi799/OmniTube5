@@ -2108,6 +2108,41 @@ public:
             expect(paths.getConfigDir().getChildFile("settings.schema1.bak.json").existsAsFile());
         }
 
+        beginTest("AppSettings v2 UI layout persistence clamps corrupt/out-of-bounds geometry safely (§11.2)");
+        {
+            const AppPaths paths(root.getChildFile("userdata_ui_layout"));
+            expect(paths.ensureUserDirectoriesExist());
+
+            AppSettings store(paths);
+            AppSettingsData s;
+            s.lastActiveModule = 3;
+            s.windowWidth = 2560;
+            s.windowHeight = 1440;
+            s.windowX = 120;
+            s.windowY = 80;
+            s.inspectorVisible = false;
+            s.sidebarCollapsed = true;
+            expect(store.save(s));
+
+            const auto loaded = store.load();
+            expectEquals(loaded.lastActiveModule, 3);
+            expectEquals(loaded.windowWidth, 2560);
+            expectEquals(loaded.windowHeight, 1440);
+            expectEquals(loaded.windowX, 120);
+            expectEquals(loaded.windowY, 80);
+            expect(!loaded.inspectorVisible);
+            expect(loaded.sidebarCollapsed);
+
+            // Corrupt out-of-bounds geometry must clamp safely without crashing startup
+            const juce::String badGeom =
+                "{\"schemaVersion\":2,\"lastActiveModule\":99,\"windowWidth\":50,\"windowHeight\":10}";
+            expect(RecoveryJournal::writeAtomicTextFile(paths.getConfigDir().getChildFile("settings.json"), badGeom));
+            const auto clamped = store.load();
+            expect(clamped.lastActiveModule >= 0 && clamped.lastActiveModule <= 7);
+            expect(clamped.windowWidth >= 1024);
+            expect(clamped.windowHeight >= 660);
+        }
+
         beginTest("Two-version ZIP upgrade preserves user data and auto-rolls back on interrupted install");
         {
             const auto installDir = root.getChildFile("ProgramFiles_OmniTube5");

@@ -17,7 +17,13 @@ public:
                RecoveryJournal& journal,
                const StartupDecision& startup,
                const AmpliTubeInstallationInfo& ampliTubeInfo);
+    ~MainWindow() override;
 
     void closeButtonPressed() override;
+
+private:
+    void saveWindowGeometry();
+
+    AppSettings& appSettings;
 };
 } // namespace omnitube::ui

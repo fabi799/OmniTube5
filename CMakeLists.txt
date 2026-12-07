@@ -172,8 +172,11 @@ endif()
 # ---------------------------------------------------------------------------
 add_executable(OmniTube5 WIN32
     src/main.cpp
+    src/ui/DesignSystem.h
     src/ui/OmniLookAndFeel.h
     src/ui/OmniLookAndFeel.cpp
+    src/ui/StudioWidgets.h
+    src/ui/StudioWidgets.cpp
     src/ui/DashboardComponent.h
     src/ui/DashboardComponent.cpp
     src/ui/MainComponent.h
