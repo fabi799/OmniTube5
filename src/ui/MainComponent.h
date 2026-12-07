@@ -12,6 +12,7 @@
 #include "ui/OmniLookAndFeel.h"
 #include "ui/OmniTuneComponent.h"
 #include "ui/PluginEditorWindow.h"
+#include "ui/PracticeComponent.h"
 #include "ui/SettingsComponent.h"
 
 #include <juce_audio_utils/juce_audio_utils.h>
@@ -95,13 +96,14 @@ private:
     juce::Label compactTunerLabel;
     juce::ToggleButton monitorToggle;
 
-    // Real operational tabs only: Inicio, Rig / AmpliTube, Mis sonidos, OmniTune, Ajustes (§19)
+    // Real operational tabs only: Inicio, Rig / AmpliTube, Mis sonidos, OmniTune, Práctica y Grabación, Ajustes (§19)
     juce::TabbedComponent tabs { juce::TabbedButtonBar::TabsAtTop };
     DashboardComponent dashboardComponent;
     juce::Component rigTabContent;
     MySoundsComponent mySoundsComponent;
     tuner::OmniTuneEngine omniTuneEngine;
     OmniTuneComponent omniTuneComponent;
+    PracticeComponent practiceComponent;
     SettingsComponent settingsComponent;
 
     // Tab 1 (Rig / AmpliTube) controls

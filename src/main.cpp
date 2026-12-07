@@ -38,7 +38,7 @@ public:
             loadedSettings.customVst3Dir.isNotEmpty() ? juce::File(loadedSettings.customVst3Dir) : juce::File(),
             loadedSettings.customPresetsDir.isNotEmpty() ? juce::File(loadedSettings.customPresetsDir) : juce::File());
 
-        audioEngine = std::make_unique<AudioEngine>();
+        audioEngine = std::make_unique<AudioEngine>(*appPaths);
         (void) audioEngine->initialiseDefaultDevice(loadedSettings.guitarInputChannelIndex);
 
         mainWindow = std::make_unique<ui::MainWindow>(

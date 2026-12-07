@@ -85,6 +85,12 @@ add_library(omnitube_core STATIC
     src/tuner/OmniTuneEngine.cpp
     src/practice/MetronomeEngine.h
     src/practice/MetronomeEngine.cpp
+    src/practice/BackingTrackPlayer.h
+    src/practice/BackingTrackPlayer.cpp
+    src/practice/SessionRecorder.h
+    src/practice/SessionRecorder.cpp
+    src/practice/PracticeSessionTracker.h
+    src/practice/PracticeSessionTracker.cpp
     src/audio/AudioEngine.h
     src/audio/AudioEngine.cpp
     third_party/pitch-detector-tuner/PitchDetector.h
@@ -135,6 +141,7 @@ target_link_libraries(omnitube_core
         juce::juce_events
         juce::juce_audio_basics
         juce::juce_audio_devices
+        juce::juce_audio_formats
         juce::juce_audio_processors
 )
 
@@ -159,6 +166,8 @@ add_executable(OmniTube5 WIN32
     src/ui/MySoundsComponent.cpp
     src/ui/OmniTuneComponent.h
     src/ui/OmniTuneComponent.cpp
+    src/ui/PracticeComponent.h
+    src/ui/PracticeComponent.cpp
     src/ui/PluginEditorWindow.h
     src/ui/PluginEditorWindow.cpp
     src/ui/SettingsComponent.h

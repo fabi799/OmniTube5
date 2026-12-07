@@ -7,10 +7,22 @@
 #include <string>
 #include <vector>
 
+#if JUCE_WINDOWS
+ #include <windows.h>
+#endif
+
 // Isolated out-of-process VST3 plugin scanner (PROJECT_SPEC.md §8.2, §32.1).
 // Usage: OmniTube5ScanWorker.exe --vst3 "<path>" --out "<output_xml_path>"
 int main(int argc, char** argv)
 {
+#if JUCE_WINDOWS
+    // Suppress Windows "Bad Image (0xc000012f)" and critical-error modal popups when scanning corrupt/invalid VST3 DLLs
+    const UINT errMode = SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX;
+    SetErrorMode(errMode);
+    DWORD prevThreadMode = 0;
+    SetThreadErrorMode(errMode, &prevThreadMode);
+#endif
+
     juce::ScopedJuceInitialiser_GUI juceGuiInit;
 
     juce::String vst3Path;

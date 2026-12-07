@@ -183,6 +183,8 @@ bool Vst3PluginHost::loadPlugin(const juce::PluginDescription& description,
                                  plugin->getTotalNumOutputChannels(),
                                  sr,
                                  bs);
+    if (attachedPlayHead != nullptr)
+        plugin->setPlayHead(attachedPlayHead);
     plugin->prepareToPlay(sr, bs);
 
     instance = std::move(plugin);
@@ -209,6 +211,8 @@ bool Vst3PluginHost::loadPluginInstanceForTest(std::unique_ptr<juce::AudioPlugin
                                        testInstance->getTotalNumOutputChannels(),
                                        sr,
                                        bs);
+    if (attachedPlayHead != nullptr)
+        testInstance->setPlayHead(attachedPlayHead);
     testInstance->prepareToPlay(sr, bs);
 
     instance = std::move(testInstance);
@@ -250,6 +254,13 @@ void Vst3PluginHost::unloadPlugin()
     loadedDescription = {};
     preparedSampleRate = 0.0;
     preparedBlockSize = 0;
+}
+
+void Vst3PluginHost::setPlayHead(juce::AudioPlayHead* playHead)
+{
+    attachedPlayHead = playHead;
+    if (instance != nullptr)
+        instance->setPlayHead(playHead);
 }
 
 int Vst3PluginHost::getTotalNumInputChannels() const noexcept

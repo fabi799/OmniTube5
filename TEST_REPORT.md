@@ -68,3 +68,15 @@ Registro real de comprobaciones, compilaciones y pruebas ejecutadas. Ningún res
 - **Paquete portable**: `dist/development/OmniTube5-0.1.0-dev-win-x64-portable.zip` (SHA-256 `19a63110a50b3d34d584846a4cc1d9eb450a62bb47b4588965d3753b8d248b6c`).
 - **Sonda VST3 real (`OmniTube5Vst3Probe.exe`)**: **PASS** (`deltaRMS = 0.00 dB`).
 - **Prueba real de arranque de ejecutables**: `build\Debug\OmniTube5.exe` y `dist\stable\OmniTube5.exe` -> **PASS** (`RUNNING OK`, `Responding=True`, sin `0xC0000005`).
+
+### Fase 6 (`OMNI-060`) + supresión de diálogo OS en `ScanWorker` (2026-12-07)
+- **Fix `OmniTube5ScanWorker.exe`**: `SetErrorMode` + `SetThreadErrorMode` suprimen el diálogo «Imagen incorrecta (0xc000012f)» de Windows en `ScanWorkerSubprocessTests` y en escaneos de `.vst3` corruptos.
+- **Debug WASAPI + Tests**: **PASS** (**33/33 suites, 0 fallos, `1.01 s`**):
+  - `SpeedTrainerAndPlayHeadTests` (3 sub-tests): progresión ascendente/descendente de BPM + sincronización de `HostPlayHead` (BPM, compás, PPQ) hacia plugin VST3.
+  - `BackingTrackPlayerTests` (2 sub-tests): decodificación WAV, envolvente de forma de onda (256 bins), bucle A-B `[0.25s, 0.50s]` a `1.5x`, cero fuga al ring-buffer DI y biblioteca JSON atómica.
+  - `SessionRecorderTests` (2 sub-tests): grabación simultánea DI mono + Wet estéreo en WAV 24-bit PCM (`0` frames perdidos, longitudes exactas, marcadores) y WAV 32-bit Float solo DI.
+  - `PracticeSessionTrackerTests`: inicio/fin manual, duración y persistencia atómica.
+- **Release ASIO (`-PromoteStable`) + Tests**: **PASS** (**33/33 suites, 0 fallos, `0.40 s`**).
+- **Paquete portable**: `dist/development/OmniTube5-0.1.0-dev-win-x64-portable.zip` (SHA-256 `37aeee29b0a308ce23ea302b2cba74e4d871eba578fc179cd2724d82d63a7d4f`).
+- **Regresión VST3 real (`OmniTube5Vst3Probe.exe`)**: **PASS** (`deltaRMS = 0.00 dB`).
+- **Arranque real GUI**: `build\Debug\OmniTube5.exe` y `dist\stable\OmniTube5.exe` -> **PASS** (`RUNNING OK`, `Responding=True`).

@@ -45,6 +45,7 @@ public:
     [[nodiscard]] bool prepareForAudio(double sampleRate, int maxBlockSize);
 
     void unloadPlugin();
+    void setPlayHead(juce::AudioPlayHead* playHead);
 
     [[nodiscard]] bool isLoaded() const noexcept { return instance != nullptr; }
     [[nodiscard]] const juce::PluginDescription& getLoadedDescription() const noexcept { return loadedDescription; }
@@ -67,6 +68,7 @@ private:
     juce::AudioPluginFormatManager formatManager;
     std::unique_ptr<juce::AudioPluginInstance> instance;
     juce::PluginDescription loadedDescription;
+    juce::AudioPlayHead* attachedPlayHead = nullptr;
     double preparedSampleRate = 0.0;
     int preparedBlockSize = 0;
 };

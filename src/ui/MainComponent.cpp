@@ -42,6 +42,7 @@ MainComponent::MainComponent(const AppPaths& paths,
       dashboardComponent(engine),
       mySoundsComponent(paths, scenes, ampliTubeInfo.presetsDirectory),
       omniTuneComponent(engine, omniTuneEngine),
+      practiceComponent(paths, engine),
       settingsComponent(paths, ampliTubeInfo)
 {
     setLookAndFeel(&lookAndFeel);
@@ -339,12 +340,19 @@ MainComponent::MainComponent(const AppPaths& paths,
             presetHintInput.setText(presetName, juce::dontSendNotification);
     };
 
+    practiceComponent.onLoadAssociatedSceneRequested = [this](const juce::String& sceneId)
+    {
+        tabs.setCurrentTabIndex(1);
+        handleLoadSceneById(sceneId);
+    };
+
     // Add real operational tabs only (§19)
     tabs.setTabBarDepth(30);
     tabs.addTab("Inicio", colors::kBackground, &dashboardComponent, false);
     tabs.addTab("Rig / AmpliTube", colors::kBackground, &rigTabContent, false);
     tabs.addTab("Mis sonidos", colors::kBackground, &mySoundsComponent, false);
     tabs.addTab("OmniTune", colors::kBackground, &omniTuneComponent, false);
+    tabs.addTab(juce::String::fromUTF8("Práctica y Grabación"), colors::kBackground, &practiceComponent, false);
     tabs.addTab("Ajustes", colors::kBackground, &settingsComponent, false);
     addAndMakeVisible(tabs);
 
@@ -371,6 +379,8 @@ MainComponent::MainComponent(const AppPaths& paths,
 MainComponent::~MainComponent()
 {
     stopTimer();
+    audioEngine.getSessionRecorder().stopRecordingIfActive();
+    audioEngine.getBackingTrackPlayer().setPlaying(false);
     audioEngine.setReferenceTone(false, 440.0);
     audioEngine.setTunerMute(false);
     closePluginEditorWindow();
@@ -905,11 +915,15 @@ void MainComponent::timerCallback()
         compactTunerLabel.setColour(juce::Label::textColourId, colors::kTextSecondary);
     }
 
-    // Update Dashboard & Settings tabs with live real data
+    // Update Dashboard, Practice & Settings tabs with live real data
     dashboardComponent.updateLiveState(latestTelemetry,
                                        tunerReading,
                                        activeSceneName,
                                        settingsData.defaultGuitarName);
+    practiceComponent.updateLiveState(latestTelemetry,
+                                      settingsData.lastUsedSceneId,
+                                      activeSceneName,
+                                      settingsData.defaultGuitarName);
     settingsComponent.syncFromState(settingsData,
                                     audioEngine.getAvailableInputChannelNames(),
                                     audioEngine.getGuitarInputChannel(),

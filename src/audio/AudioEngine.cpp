@@ -6,8 +6,10 @@
 
 namespace omnitube
 {
-AudioEngine::AudioEngine()
+AudioEngine::AudioEngine(const AppPaths& paths)
+    : sessionRecorder(paths)
 {
+    pluginHost.setPlayHead(&hostPlayHead);
     prepareInternalBuffers(currentSampleRate, currentBlockSize);
 }
 
@@ -230,6 +232,8 @@ juce::String AudioEngine::initialiseDefaultDevice(int preferredGuitarChannel)
 
 void AudioEngine::shutdown()
 {
+    sessionRecorder.stopRecordingIfActive();
+    backingTrackPlayer.setPlaying(false);
     if (callbackRegistered)
     {
         deviceManager.removeAudioCallback(this);
@@ -237,6 +241,24 @@ void AudioEngine::shutdown()
     }
     pluginHost.unloadPlugin();
     deviceManager.closeAudioDevice();
+}
+
+bool AudioEngine::loadBackingTrackFile(const juce::File& file, juce::String& outError)
+{
+    bool ok = false;
+    withAudioCallbackPaused([&]
+    {
+        ok = backingTrackPlayer.loadAudioFile(file, outError);
+    });
+    return ok;
+}
+
+void AudioEngine::unloadBackingTrack()
+{
+    withAudioCallbackPaused([&]
+    {
+        backingTrackPlayer.unload();
+    });
 }
 
 void AudioEngine::suspendForExternalApp()
@@ -612,7 +634,17 @@ void AudioEngine::processAudioBlockInternal(const float* diChannel,
             ch1[i] = duplicateInputToCh1 ? s : s;
     }
 
-    // 3. Process through hosted VST3 plugin when loaded and not bypassed
+    // 3. Update VST3 HostPlayHead and process through hosted VST3 plugin when loaded and not bypassed
+    const auto metroTel = metronomeEngine.getTelemetry();
+    hostPlayHead.updateFromRt(metroTel.running,
+                              metroTel.currentBpm,
+                              metroTel.beatsPerBar,
+                              metroTel.beatUnit,
+                              transportSampleCounter,
+                              currentSampleRate,
+                              metroTel.ppqPosition);
+    transportSampleCounter += safeSamples;
+
     const bool runPlugin = pluginHost.isLoaded() && !pluginBypassed.load(std::memory_order_relaxed);
     if (runPlugin)
     {
@@ -689,17 +721,29 @@ void AudioEngine::processAudioBlockInternal(const float* diChannel,
             outRight[i] = r;
     }
 
-    // 5. Mix sample-clock metronome strictly AFTER AmpliTube VST3 & DI ring buffer capture
-    //    (gated only by emergencyMute so guitarist can still hear click while tuning/practicing)
-    if (!emergencyMuted.load(std::memory_order_relaxed) && metronomeEngine.isRunning())
+    // 4b. Lock-free capture of clean DI (mono) + clean Wet guitar (stereo) BEFORE metronome & backing track
+    sessionRecorder.pushAudioFromRtThread(diChannel, outLeft, outRight, safeSamples);
+
+    // 5. Mix sample-clock metronome & backing track strictly AFTER AmpliTube VST3 & DI/Wet capture
+    //    (gated only by emergencyMute so guitarist can hear click/track while practicing)
+    if (!emergencyMuted.load(std::memory_order_relaxed))
     {
-        metronomeEngine.renderBlockAdd(outLeft, outRight, safeSamples);
-        for (int i = 0; i < safeSamples; ++i)
+        const bool metroActive = metronomeEngine.isRunning();
+        const bool trackActive = backingTrackPlayer.isPlaying();
+        if (metroActive)
+            metronomeEngine.renderBlockAdd(outLeft, outRight, safeSamples);
+        if (trackActive)
+            backingTrackPlayer.renderBlockAdd(outLeft, outRight, safeSamples, currentSampleRate);
+
+        if (metroActive || trackActive)
         {
-            if (outLeft != nullptr)
-                outLeft[i] = std::clamp(outLeft[i], -1.0f, 1.0f);
-            if (outRight != nullptr)
-                outRight[i] = std::clamp(outRight[i], -1.0f, 1.0f);
+            for (int i = 0; i < safeSamples; ++i)
+            {
+                if (outLeft != nullptr)
+                    outLeft[i] = std::clamp(outLeft[i], -1.0f, 1.0f);
+                if (outRight != nullptr)
+                    outRight[i] = std::clamp(outRight[i], -1.0f, 1.0f);
+            }
         }
     }
 

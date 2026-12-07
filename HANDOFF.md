@@ -2,34 +2,37 @@
 
 - **Fecha de última actualización**: 2026-12-07
 - **Versión del proyecto**: `0.1.0-dev` (definida en `VERSION`)
-- **Rama y último commit relevante**: `main` sincronizada con remoto privado `origin` (`https://github.com/fabi799/OmniTube5.git`, `isPrivate: true`); hito de **Aislamiento de Entrada de Guitarra + Fase 5 (`OMNI-050`)** listo para commit y push.
-- **Fase activa**: Fase 5 (`OMNI-050` IMPLEMENTED con 25/25 suites automatizadas, paquete portable y regresión VST3 VERIFIED) -> siguiente: prueba física en Behringer UMC204HD (guitarra + micro) y Fase 6 (`OMNI-060`).
-- **Tarea actualmente en desarrollo**: `OMNI-050` (cerrando entrega y sincronización).
+- **Rama y último commit relevante**: `main` sincronizada con remoto privado `origin` (`https://github.com/fabi799/OmniTube5.git`, `isPrivate: true`); hito de **Fase 6 (`OMNI-060`) + corrección de diálogo OS en `OmniTube5ScanWorker`** listo para commit y push.
+- **Fase activa**: Fase 6 (`OMNI-060` IMPLEMENTED con 33/33 suites automatizadas, arranque real GUI, ZIP portable y regresión VST3 VERIFIED) -> siguiente: prueba física en Behringer UMC204HD o Fase 7 (`OMNI-070` Tone Lab FFT y mantenimiento).
+- **Tarea actualmente en desarrollo**: `OMNI-060` (cerrando entrega y sincronización).
 - **Estado exacto de tareas**:
   - `OMNI-000`, `OMNI-001`, `OMNI-002`: **VERIFIED**
   - `OMNI-003`: **VERIFIED (remoto privado)** — `fabi799/OmniTube5` sincronizado; CI `.github/workflows/ci.yml` pendiente de fijar SHAs completos
-  - `OMNI-010`, `OMNI-020`, `OMNI-030`, `OMNI-040`, `OMNI-050`: **IMPLEMENTED** (todas las compilaciones Debug WASAPI y Release ASIO, 25/25 suites de pruebas automatizadas, `OmniTube5ScanWorker`, ZIP portable y sonda real `OmniTube5Vst3Probe` VERIFIED; pendientes pruebas físicas/GUI con **Behringer UMC204HD** + micrófono + guitarra **Squier Affinity Stratocaster HSS** + preset real de AmpliTube 5).
-- **Archivos creados/modificados en este hito (`OMNI-050` + aislamiento de entrada de guitarra)**:
-  - `src/core/AppSettings.h/.cpp` (`guitarInputChannelIndex` persistido en `settings.json`)
-  - `src/practice/MetronomeEngine.h/.cpp` (metrónomo por reloj de muestras: BPM 30–300, Tap Tempo, compases, subdivisiones 1–4, acento, swing, count-in 0–2 compases, volumen seguro, telemetría lock-free)
-  - `src/audio/AudioEngine.h/.cpp` (`computeActiveCallbackSlot`, `setGuitarInputChannel`, apertura de 2 entradas para UMC204HD, aislamiento estricto de canal DI hacia `OmniTune` y `AmpliTube 5 VST3`, mezcla de metrónomo post-VST3 fuera del ring-buffer DI)
-  - `src/ui/DashboardComponent.h/.cpp` (pestaña `Inicio` con datos reales de audio/entrada/latencia/CPU/XRuns, AmpliTube/escena, OmniTune/guitarra y metrónomo interactivo con barra visual de pulsos)
-  - `src/ui/SettingsComponent.h/.cpp` (pestaña `Ajustes` con selector de entrada de guitarra sincronizado, acceso a ajustes de audio, perfil de guitarra, arranque seguro y diagnóstico real copiable)
-  - `src/ui/MainComponent.h/.cpp`, `src/main.cpp`, `CMakeLists.txt` (selector persistente `Entrada Guitarra:` en la barra maestra + 5 pestañas operativas reales)
-  - `tests/CoreTests.cpp` (`GuitarInputChannelIsolationTests` + `MetronomeEngineTests`)
-  - `ARCHITECTURE.md`, `TEST_REPORT.md`, `ROADMAP.md`, `CHANGELOG.md`, `HANDOFF.md`
+  - `OMNI-010`–`OMNI-060`: **IMPLEMENTED** (compilaciones Debug WASAPI y Release ASIO, 33/33 suites automatizadas, arranque real GUI de Debug y `dist/stable`, `OmniTube5ScanWorker` sin diálogos emergentes, ZIP portable y sonda real `OmniTube5Vst3Probe` VERIFIED; pendientes pruebas físicas con **Behringer UMC204HD** + micrófono + guitarra **Squier Affinity Stratocaster HSS** + preset real de AmpliTube 5).
+- **Archivos creados/modificados en este hito (`OMNI-060` + fix `ScanWorker`)**:
+  - `src/amplitube/scan_worker_main.cpp` (`SetErrorMode` + `SetThreadErrorMode` en Windows para suprimir el diálogo «Imagen incorrecta 0xc000012f» al escanear `.vst3` corruptos)
+  - `src/core/AppPaths.h/.cpp` (`getPracticeDir()`, `getRecordingsDir()`)
+  - `src/practice/MetronomeEngine.h/.cpp` (`SpeedTrainerConfig` ascendente/descendente + `ppqPosition` y `completedBars`)
+  - `src/amplitube/Vst3PluginHost.h/.cpp` (`setPlayHead` para sincronización de tempo VST3)
+  - `src/practice/BackingTrackPlayer.h/.cpp` (reproductor WAV/FLAC/OGG/MP3 con forma de onda, bucle A-B, velocidad 0.5x–1.5x, biblioteca JSON atómica, post-VST3 y aislado del DI)
+  - `src/practice/SessionRecorder.h/.cpp` (grabador lock-free SPSC `AbstractFifo` + hilo escritor WAV 24-bit PCM / 32-bit Float DI mono + Wet estéreo simultáneos con marcadores y cierre seguro)
+  - `src/practice/PracticeSessionTracker.h/.cpp` (seguimiento manual de sesiones de práctica con persistencia atómica)
+  - `src/audio/AudioEngine.h/.cpp` (`HostPlayHead`, integración de `BackingTrackPlayer` y `SessionRecorder` sin I/O en el hilo RT)
+  - `src/ui/PracticeComponent.h/.cpp`, `src/ui/MainComponent.h/.cpp`, `src/main.cpp`, `CMakeLists.txt` (6.ª pestaña operativa «Práctica y Grabación» con arrastrar y soltar)
+  - `tests/CoreTests.cpp` (`SpeedTrainerAndPlayHeadTests`, `BackingTrackPlayerTests`, `SessionRecorderTests`, `PracticeSessionTrackerTests`)
+  - `ROADMAP.md`, `HANDOFF.md`, `TEST_REPORT.md`, `ARCHITECTURE.md`, `CHANGELOG.md`
 - **Funcionalidades realmente verificadas**:
   - Compilación Debug WASAPI y Release ASIO x64 sin errores.
-  - `OmniTube5Tests`: **25/25 suites PASS (0 fallos)** en Debug (`0.74 s`) y Release (`0.37 s`), incluyendo prueba de aislamiento de micrófono (1000 Hz en IN 1 sin cruce hacia `OmniTune` afinando E2 82.41 Hz en IN 2) y precisión de reloj de muestras del metrónomo (24000 muestras/pulso exactas en 16 pulsos a 120 BPM / 48 kHz, cero cruce al DI).
-  - Empaquetado portable: `dist/development/OmniTube5-0.1.0-dev-win-x64-portable.zip` (`SHA-256: 19a63110a50b3d34d584846a4cc1d9eb450a62bb47b4588965d3753b8d248b6c`).
-  - Arranque real verificado de `build/Debug/OmniTube5.exe` y `dist/stable/OmniTube5.exe` (`RUNNING OK, Responding=True`, corregido el bug de `CMAKE_CL_SHOWINCLUDES_PREFIX` en Windows en español que dejaba `.obj` desfasados en Ninja).
+  - `OmniTube5Tests`: **33/33 suites PASS (0 fallos)** en Debug (`1.01 s`) y Release (`0.40 s`), sin ningún diálogo emergente de Windows.
+  - Arranque real de GUI verificado: `build/Debug/OmniTube5.exe` y `dist/stable/OmniTube5.exe` (`RUNNING OK, Responding=True`).
+  - Empaquetado portable: `dist/development/OmniTube5-0.1.0-dev-win-x64-portable.zip` (`SHA-256: 37aeee29b0a308ce23ea302b2cba74e4d871eba578fc179cd2724d82d63a7d4f`).
   - Regresión `OmniTube5Vst3Probe.exe` contra `AmpliTube 5.vst3` v5.10.9: **PASS** (`deltaRMS = 0.00 dB`, `13752` bytes, `7` muestras de latencia).
 - **Estado de compilación**: **VERDE (Debug WASAPI y Release ASIO x64)**.
 - **Último ejecutable estable disponible**: `dist/stable/OmniTube5.exe` + `dist/stable/OmniTube5ScanWorker.exe` (Release x64 con WASAPI + ASIO).
 - **Errores pendientes**: ninguno en compilación ni pruebas automatizadas.
 - **Próxima acción concreta**:
-  - Realizar prueba física guiada con `dist/stable/OmniTube5.exe` en **Behringer UMC204HD** (comprobando selector `Entrada Guitarra:` para aislar el micrófono, `OmniTune` con la guitarra real, carga/editor de `AmpliTube 5.vst3`, guardado de escena y metrónomo) y luego iniciar **Fase 6 (`OMNI-060`)**.
+  - Prueba física guiada en **Behringer UMC204HD** (aislamiento de entrada guitarra/micro, OmniTune, AmpliTube 5 VST3, backing tracks y grabación DI+Wet) o iniciar **Fase 7 (`OMNI-070` — Tone Lab FFT, quintaje y mantenimiento)**.
 - **Siguientes tres tareas recomendadas**:
-  1. Verificación física del núcleo (`OMNI-010`–`OMNI-050`) con Behringer UMC204HD + micrófono + Squier Affinity Stratocaster HSS + AmpliTube 5.
-  2. `OMNI-060` (Fase 6): reproductor de pistas de acompañamiento / práctica (A-B loop, cambio de velocidad/tono) y grabador rápido DI + Wet.
+  1. Verificación física del núcleo (`OMNI-010`–`OMNI-060`) con Behringer UMC204HD + guitarra real + AmpliTube 5.
+  2. `OMNI-070` (Fase 7): Tone Lab (analizador FFT en tiempo real, respuesta espectral DI vs Wet, asistente de quintaje y mantenimiento).
   3. Añadir `.github/workflows/ci.yml` con acciones externas fijadas a commits SHA completos verificados (`OMNI-003`).

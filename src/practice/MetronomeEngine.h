@@ -6,6 +6,15 @@
 
 namespace omnitube::practice
 {
+struct SpeedTrainerConfig
+{
+    bool enabled = false;
+    double startBpm = 80.0;
+    double targetBpm = 140.0;
+    double stepBpm = 5.0;
+    int barsPerRound = 4;
+};
+
 struct MetronomeTelemetry
 {
     bool running = false;
@@ -13,6 +22,11 @@ struct MetronomeTelemetry
     int currentBeatInBar = 0;      // 0-based: 0..beatsPerBar-1
     int currentSubdivision = 0;    // 0-based: 0..subdivision-1
     int beatsPerBar = 4;
+    int beatUnit = 4;
+    double currentBpm = 120.0;
+    double ppqPosition = 0.0;
+    int completedBars = 0;
+    bool speedTrainerEnabled = false;
     std::uint64_t totalBeatsTriggered = 0;
 };
 
@@ -50,6 +64,10 @@ public:
     void setVolumeLinear(float gain) noexcept; // clamped 0..1, scaled to safe max 0.50f peak
     [[nodiscard]] float getVolumeLinear() const noexcept;
 
+    // Speed Trainer (§12): automatic ascending/descending BPM progression every N bars
+    void setSpeedTrainerConfig(const SpeedTrainerConfig& cfg) noexcept;
+    [[nodiscard]] SpeedTrainerConfig getSpeedTrainerConfig() const noexcept;
+
     // Message-thread tap tempo helper; returns updated BPM
     double registerTapTempo(double nowSeconds);
 
@@ -74,19 +92,31 @@ private:
     std::atomic<int> countInBars { 0 };
     std::atomic<float> volumeLinear { 0.45f };
 
+    // Speed Trainer parameters (Message Thread -> Audio Thread)
+    std::atomic<bool> stEnabled { false };
+    std::atomic<double> stStartBpm { 80.0 };
+    std::atomic<double> stTargetBpm { 140.0 };
+    std::atomic<double> stStepBpm { 5.0 };
+    std::atomic<int> stBarsPerRound { 4 };
+
     // Lock-free telemetry (Audio Thread -> Message Thread)
     std::atomic<bool> telInCountIn { false };
     std::atomic<int> telCurrentBeat { 0 };
     std::atomic<int> telCurrentSubdiv { 0 };
+    std::atomic<double> telPpqPosition { 0.0 };
+    std::atomic<int> telCompletedBars { 0 };
     std::atomic<std::uint64_t> telTotalBeats { 0 };
 
     // Audio-thread-only state
     double currentSampleRate = 48000.0;
     bool wasRunning = false;
     double samplesUntilNextTick = 0.0;
+    double ppqAccum = 0.0;
     int beatIndex = 0;
     int subdivIndex = 0;
     int remainingCountInBeats = 0;
+    int completedBars = 0;
+    int barsInCurrentRound = 0;
 
     // Synthesized damped sine click state
     int clickSamplesRemaining = 0;

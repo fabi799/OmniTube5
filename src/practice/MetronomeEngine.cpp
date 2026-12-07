@@ -107,6 +107,26 @@ float MetronomeEngine::getVolumeLinear() const noexcept
     return volumeLinear.load(std::memory_order_relaxed);
 }
 
+void MetronomeEngine::setSpeedTrainerConfig(const SpeedTrainerConfig& cfg) noexcept
+{
+    stStartBpm.store(std::clamp(cfg.startBpm, 30.0, 300.0), std::memory_order_relaxed);
+    stTargetBpm.store(std::clamp(cfg.targetBpm, 30.0, 300.0), std::memory_order_relaxed);
+    stStepBpm.store(std::clamp(cfg.stepBpm, 1.0, 50.0), std::memory_order_relaxed);
+    stBarsPerRound.store(std::clamp(cfg.barsPerRound, 1, 64), std::memory_order_relaxed);
+    stEnabled.store(cfg.enabled, std::memory_order_release);
+}
+
+SpeedTrainerConfig MetronomeEngine::getSpeedTrainerConfig() const noexcept
+{
+    SpeedTrainerConfig cfg;
+    cfg.enabled = stEnabled.load(std::memory_order_relaxed);
+    cfg.startBpm = stStartBpm.load(std::memory_order_relaxed);
+    cfg.targetBpm = stTargetBpm.load(std::memory_order_relaxed);
+    cfg.stepBpm = stStepBpm.load(std::memory_order_relaxed);
+    cfg.barsPerRound = stBarsPerRound.load(std::memory_order_relaxed);
+    return cfg;
+}
+
 double MetronomeEngine::registerTapTempo(double nowSeconds)
 {
     if (!tapTimestamps.empty() && (nowSeconds - tapTimestamps.back()) > 2.5)
@@ -172,10 +192,9 @@ void MetronomeEngine::renderBlockAdd(float* outLeft, float* outRight, int numSam
 
     const int bpb = beatsPerBar.load(std::memory_order_relaxed);
     const int sCount = subdivision.load(std::memory_order_relaxed);
-    const double curBpm = bpm.load(std::memory_order_relaxed);
-    const double samplesPerBeat = (60.0 / curBpm) * currentSampleRate;
     const bool accent = accentFirstBeat.load(std::memory_order_relaxed);
     const float vol = volumeLinear.load(std::memory_order_relaxed) * 0.50f; // Safe peak ceiling
+    const bool speedTrainerOn = stEnabled.load(std::memory_order_acquire);
 
     const bool shouldReset = resetRequested.exchange(false, std::memory_order_acq_rel);
     if (!wasRunning || shouldReset)
@@ -185,9 +204,20 @@ void MetronomeEngine::renderBlockAdd(float* outLeft, float* outRight, int numSam
         subdivIndex = 0;
         remainingCountInBeats = countInBars.load(std::memory_order_relaxed) * bpb;
         samplesUntilNextTick = 0.0;
+        ppqAccum = 0.0;
+        completedBars = 0;
+        barsInCurrentRound = 0;
         clickSamplesRemaining = 0;
         telTotalBeats.store(0, std::memory_order_relaxed);
+        telCompletedBars.store(0, std::memory_order_relaxed);
+        telPpqPosition.store(0.0, std::memory_order_relaxed);
+
+        if (speedTrainerOn)
+            bpm.store(stStartBpm.load(std::memory_order_relaxed), std::memory_order_relaxed);
     }
+
+    double curBpm = bpm.load(std::memory_order_relaxed);
+    double samplesPerBeat = (60.0 / curBpm) * currentSampleRate;
 
     for (int i = 0; i < numSamples; ++i)
     {
@@ -234,12 +264,41 @@ void MetronomeEngine::renderBlockAdd(float* outLeft, float* outRight, int numSam
                 if (subdivIndex >= sCount)
                 {
                     subdivIndex = 0;
-                    beatIndex = (beatIndex + 1) % bpb;
+                    const int nextBeat = (beatIndex + 1) % bpb;
+                    beatIndex = nextBeat;
+
+                    // Completed a full bar -> update Speed Trainer if enabled
+                    if (nextBeat == 0)
+                    {
+                        ++completedBars;
+                        ++barsInCurrentRound;
+                        telCompletedBars.store(completedBars, std::memory_order_relaxed);
+
+                        if (speedTrainerOn)
+                        {
+                            const int barsTarget = stBarsPerRound.load(std::memory_order_relaxed);
+                            if (barsInCurrentRound >= barsTarget)
+                            {
+                                barsInCurrentRound = 0;
+                                const double target = stTargetBpm.load(std::memory_order_relaxed);
+                                const double delta = stStepBpm.load(std::memory_order_relaxed);
+                                if (curBpm < target)
+                                    curBpm = std::min(target, curBpm + delta);
+                                else if (curBpm > target)
+                                    curBpm = std::max(target, curBpm - delta);
+                                curBpm = std::clamp(curBpm, 30.0, 300.0);
+                                bpm.store(curBpm, std::memory_order_relaxed);
+                                samplesPerBeat = (60.0 / curBpm) * currentSampleRate;
+                            }
+                        }
+                    }
                 }
             }
         }
 
         samplesUntilNextTick -= 1.0;
+        if (currentSampleRate > 0.0)
+            ppqAccum += curBpm / (60.0 * currentSampleRate);
 
         if (clickSamplesRemaining > 0)
         {
@@ -255,6 +314,8 @@ void MetronomeEngine::renderBlockAdd(float* outLeft, float* outRight, int numSam
                 outRight[i] = std::clamp(outRight[i] + sample, -1.0f, 1.0f);
         }
     }
+
+    telPpqPosition.store(ppqAccum, std::memory_order_relaxed);
 }
 
 MetronomeTelemetry MetronomeEngine::getTelemetry() const noexcept
@@ -265,6 +326,11 @@ MetronomeTelemetry MetronomeEngine::getTelemetry() const noexcept
     t.currentBeatInBar = telCurrentBeat.load(std::memory_order_relaxed);
     t.currentSubdivision = telCurrentSubdiv.load(std::memory_order_relaxed);
     t.beatsPerBar = beatsPerBar.load(std::memory_order_relaxed);
+    t.beatUnit = beatUnit.load(std::memory_order_relaxed);
+    t.currentBpm = bpm.load(std::memory_order_relaxed);
+    t.ppqPosition = telPpqPosition.load(std::memory_order_relaxed);
+    t.completedBars = telCompletedBars.load(std::memory_order_relaxed);
+    t.speedTrainerEnabled = stEnabled.load(std::memory_order_relaxed);
     t.totalBeatsTriggered = telTotalBeats.load(std::memory_order_relaxed);
     return t;
 }

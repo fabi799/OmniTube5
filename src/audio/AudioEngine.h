@@ -1,7 +1,10 @@
 #pragma once
 
 #include "amplitube/Vst3PluginHost.h"
+#include "core/AppPaths.h"
+#include "practice/BackingTrackPlayer.h"
 #include "practice/MetronomeEngine.h"
+#include "practice/SessionRecorder.h"
 
 #include <juce_audio_basics/juce_audio_basics.h>
 #include <juce_audio_devices/juce_audio_devices.h>
@@ -58,7 +61,7 @@ struct AudioTelemetrySnapshot
 class AudioEngine final : private juce::AudioIODeviceCallback
 {
 public:
-    AudioEngine();
+    explicit AudioEngine(const AppPaths& paths = AppPaths {});
     ~AudioEngine() override;
 
     // Initializes WASAPI (and ASIO when compiled in). Prefers Behringer UMC204HD when present.
@@ -133,6 +136,16 @@ public:
     [[nodiscard]] practice::MetronomeEngine& getMetronome() noexcept { return metronomeEngine; }
     [[nodiscard]] practice::MetronomeTelemetry getMetronomeTelemetry() const noexcept { return metronomeEngine.getTelemetry(); }
 
+    // Backing track player (decoded off-RT under callback pause, played post-VST3 outside DI ring)
+    [[nodiscard]] bool loadBackingTrackFile(const juce::File& file, juce::String& outError);
+    void unloadBackingTrack();
+    [[nodiscard]] practice::BackingTrackPlayer& getBackingTrackPlayer() noexcept { return backingTrackPlayer; }
+    [[nodiscard]] practice::BackingTrackTelemetry getBackingTrackTelemetry() const noexcept { return backingTrackPlayer.getTelemetry(); }
+
+    // Simultaneous DI + Wet lock-free session recorder (all disk I/O off-RT)
+    [[nodiscard]] practice::SessionRecorder& getSessionRecorder() noexcept { return sessionRecorder; }
+    [[nodiscard]] practice::RecorderTelemetry getRecorderTelemetry() const { return sessionRecorder.getTelemetry(); }
+
     [[nodiscard]] AudioTelemetrySnapshot getTelemetrySnapshot() const;
     [[nodiscard]] juce::AudioDeviceManager& getDeviceManager() noexcept { return deviceManager; }
 
@@ -155,9 +168,54 @@ private:
     template <typename Fn>
     void withAudioCallbackPaused(Fn&& fn);
 
+    // Lock-free AudioPlayHead exposing OmniTube metronome tempo/beat/PPQ to hosted VST3 plugins (§12)
+    class HostPlayHead final : public juce::AudioPlayHead
+    {
+    public:
+        void updateFromRt(bool playing, double bpmVal, int num, int den,
+                          std::int64_t samplePos, double sr, double ppq) noexcept
+        {
+            isPlaying.store(playing, std::memory_order_relaxed);
+            bpm.store(bpmVal, std::memory_order_relaxed);
+            tsNum.store(num, std::memory_order_relaxed);
+            tsDen.store(den, std::memory_order_relaxed);
+            timeInSamples.store(samplePos, std::memory_order_relaxed);
+            sampleRate.store(sr, std::memory_order_relaxed);
+            ppqPosition.store(ppq, std::memory_order_relaxed);
+        }
+
+        [[nodiscard]] juce::Optional<PositionInfo> getPosition() const override
+        {
+            PositionInfo info;
+            const double sr = sampleRate.load(std::memory_order_relaxed);
+            const auto samples = timeInSamples.load(std::memory_order_relaxed);
+            info.setIsPlaying(isPlaying.load(std::memory_order_relaxed));
+            info.setBpm(bpm.load(std::memory_order_relaxed));
+            info.setTimeSignature(TimeSignature { tsNum.load(std::memory_order_relaxed),
+                                                  tsDen.load(std::memory_order_relaxed) });
+            info.setTimeInSamples(samples);
+            info.setTimeInSeconds(sr > 0.0 ? (static_cast<double>(samples) / sr) : 0.0);
+            info.setPpqPosition(ppqPosition.load(std::memory_order_relaxed));
+            return info;
+        }
+
+    private:
+        std::atomic<bool> isPlaying { false };
+        std::atomic<double> bpm { 120.0 };
+        std::atomic<int> tsNum { 4 };
+        std::atomic<int> tsDen { 4 };
+        std::atomic<std::int64_t> timeInSamples { 0 };
+        std::atomic<double> sampleRate { 48000.0 };
+        std::atomic<double> ppqPosition { 0.0 };
+    };
+
     juce::AudioDeviceManager deviceManager;
     Vst3PluginHost pluginHost;
+    HostPlayHead hostPlayHead;
     practice::MetronomeEngine metronomeEngine;
+    practice::BackingTrackPlayer backingTrackPlayer;
+    practice::SessionRecorder sessionRecorder;
+    std::int64_t transportSampleCounter = 0;
 
     // Guitar input channel selection (hardware channel index -> active callback slot)
     std::atomic<int> selectedGuitarInputChannel { 0 };

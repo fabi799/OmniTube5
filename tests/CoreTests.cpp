@@ -6,10 +6,12 @@
 #include "core/AppSettings.h"
 #include "core/AudioMath.h"
 #include "core/RecoveryJournal.h"
+#include "practice/PracticeSessionTracker.h"
 #include "scenes/SceneManager.h"
 #include "tuner/OmniTuneEngine.h"
 #include "tuner/TuningDefinitions.h"
 
+#include <juce_audio_formats/juce_audio_formats.h>
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_core/juce_core.h>
 #include <algorithm>
@@ -1046,6 +1048,354 @@ public:
     }
 };
 
+class SpeedTrainerAndPlayHeadTests final : public juce::UnitTest
+{
+public:
+    SpeedTrainerAndPlayHeadTests() : juce::UnitTest("Speed Trainer & VST3 PlayHead Sync", "OmniTube") {}
+
+    void runTest() override
+    {
+        beginTest("Speed Trainer steps BPM ascending and clamps at target BPM");
+        {
+            practice::MetronomeEngine metro;
+            metro.prepare(48000.0);
+            metro.setTimeSignature(4, 4);
+            metro.setSubdivision(1);
+            metro.setCountInBars(0);
+
+            practice::SpeedTrainerConfig cfg;
+            cfg.enabled = true;
+            cfg.startBpm = 100.0;
+            cfg.targetBpm = 120.0;
+            cfg.stepBpm = 10.0;
+            cfg.barsPerRound = 1;
+            metro.setSpeedTrainerConfig(cfg);
+            metro.setRunning(true);
+
+            std::vector<float> bufL(256, 0.0f);
+            std::vector<float> bufR(256, 0.0f);
+
+            // Render ~10 seconds (enough for > 4 bars @ 100-120 BPM)
+            for (int i = 0; i < 1900; ++i)
+                metro.renderBlockAdd(bufL.data(), bufR.data(), 256);
+
+            const auto tel = metro.getTelemetry();
+            expect(tel.completedBars >= 3);
+            expectWithinAbsoluteError(tel.currentBpm, 120.0, 0.01);
+            expect(tel.ppqPosition > 10.0);
+        }
+
+        beginTest("Speed Trainer supports descending BPM progression");
+        {
+            practice::MetronomeEngine metro;
+            metro.prepare(48000.0);
+            metro.setTimeSignature(4, 4);
+            metro.setSubdivision(1);
+
+            practice::SpeedTrainerConfig cfg;
+            cfg.enabled = true;
+            cfg.startBpm = 140.0;
+            cfg.targetBpm = 120.0;
+            cfg.stepBpm = 10.0;
+            cfg.barsPerRound = 1;
+            metro.setSpeedTrainerConfig(cfg);
+            metro.setRunning(true);
+
+            std::vector<float> bufL(256, 0.0f);
+            std::vector<float> bufR(256, 0.0f);
+            for (int i = 0; i < 1900; ++i)
+                metro.renderBlockAdd(bufL.data(), bufR.data(), 256);
+
+            expectWithinAbsoluteError(metro.getTelemetry().currentBpm, 120.0, 0.01);
+        }
+
+        beginTest("AudioEngine exposes live tempo via HostPlayHead to hosted VST3 plugin");
+        {
+            AudioEngine engine;
+            engine.setEmergencyMute(false);
+            engine.getMetronome().setBpm(136.0);
+            engine.getMetronome().setTimeSignature(3, 4);
+            engine.getMetronome().setRunning(true);
+
+            juce::PluginDescription desc;
+            desc.name = "PlayHeadProbePlugin";
+            desc.version = "1.0.0";
+            expect(engine.loadPluginInstanceForTest(std::make_unique<GainTestPlugin>(), desc, 48000.0, 256));
+
+            std::vector<float> di(256, 0.1f);
+            std::vector<float> outL(256, 0.0f);
+            std::vector<float> outR(256, 0.0f);
+            engine.processSyntheticBlockForTest(di.data(), outL.data(), outR.data(), 256);
+
+            auto* inst = engine.getActivePluginInstance();
+            expect(inst != nullptr);
+            auto* ph = inst->getPlayHead();
+            expect(ph != nullptr);
+            const auto pos = ph->getPosition();
+            expect(pos.hasValue());
+            expect(pos->getIsPlaying());
+            expectWithinAbsoluteError(pos->getBpm().orFallback(0.0), 136.0, 0.01);
+            expectEquals(pos->getTimeSignature().orFallback(juce::AudioPlayHead::TimeSignature {}).numerator, 3);
+        }
+    }
+};
+
+class BackingTrackPlayerTests final : public juce::UnitTest
+{
+public:
+    BackingTrackPlayerTests() : juce::UnitTest("Backing Track Player & Library", "OmniTube") {}
+
+    void runTest() override
+    {
+        const auto tempRoot = juce::File::getSpecialLocation(juce::File::tempDirectory)
+                                  .getChildFile("OmniTube5_BackingTrackTest_" + juce::Uuid().toString());
+        AppPaths paths(tempRoot);
+        expect(paths.ensureUserDirectoriesExist());
+
+        // Write a synthetic 1.0 s stereo 440 Hz WAV file
+        const auto wavFile = tempRoot.getChildFile("test_backing.wav");
+        {
+            std::unique_ptr<juce::OutputStream> outStream = std::make_unique<juce::FileOutputStream>(wavFile);
+            juce::WavAudioFormat wavFormat;
+            auto writer = wavFormat.createWriterFor(
+                outStream,
+                juce::AudioFormatWriterOptions()
+                    .withSampleRate(48000.0)
+                    .withNumChannels(2)
+                    .withBitsPerSample(24)
+                    .withSampleFormat(juce::AudioFormatWriterOptions::SampleFormat::integral));
+            expect(writer != nullptr);
+
+            juce::AudioBuffer<float> buf(2, 48000);
+            for (int i = 0; i < 48000; ++i)
+            {
+                const float s = 0.5f * static_cast<float>(std::sin(2.0 * juce::MathConstants<double>::pi * 440.0 * static_cast<double>(i) / 48000.0));
+                buf.setSample(0, i, s);
+                buf.setSample(1, i, s);
+            }
+            expect(writer->writeFromAudioSampleBuffer(buf, 0, 48000));
+        }
+
+        beginTest("Load WAV, waveform envelope, A-B loop wrap, 1.5x speed, and zero bleed into DI ring buffer");
+        {
+            AudioEngine engine(paths);
+            engine.setEmergencyMute(false);
+
+            juce::String err;
+            expect(engine.loadBackingTrackFile(wavFile, err));
+            expect(engine.getBackingTrackPlayer().isLoaded());
+            expectWithinAbsoluteError(engine.getBackingTrackPlayer().getDurationSeconds(), 1.0, 0.01);
+            expectEquals(static_cast<int>(engine.getBackingTrackPlayer().getWaveformPeaks().size()), 256);
+
+            // Enable A-B loop [0.25s, 0.50s] at 1.5x speed
+            auto& player = engine.getBackingTrackPlayer();
+            player.setLoopRegionSeconds(0.25, 0.50);
+            player.setLoopEnabled(true);
+            player.seekSeconds(0.25);
+            player.setPlaybackSpeed(1.50);
+            player.setVolumeLinear(0.8f);
+            player.setPlaying(true);
+
+            std::vector<float> silentDi(256, 0.0f);
+            std::vector<float> outL(256, 0.0f);
+            std::vector<float> outR(256, 0.0f);
+
+            float maxOut = 0.0f;
+            // Render 0.40s of output (0.60s of track at 1.5x -> must wrap inside [0.25, 0.50]!)
+            for (int b = 0; b < 75; ++b)
+            {
+                engine.processSyntheticBlockForTest(silentDi.data(), outL.data(), outR.data(), 256);
+                for (int i = 0; i < 256; ++i)
+                    maxOut = std::max(maxOut, std::abs(outL[static_cast<size_t>(i)]));
+            }
+
+            expect(maxOut > 0.20f);
+            const auto tel = engine.getBackingTrackTelemetry();
+            expect(tel.playing);
+            expect(tel.positionSeconds >= 0.24 && tel.positionSeconds <= 0.51);
+
+            // Verify zero backing track bleed into DI ring buffer
+            std::vector<float> diRead(4096, 1.0f);
+            double readSr = 0.0;
+            expect(engine.copyRecentDiSamples(diRead.data(), 4096, readSr));
+            float maxBleed = 0.0f;
+            for (float s : diRead)
+                maxBleed = std::max(maxBleed, std::abs(s));
+            expectWithinAbsoluteError(maxBleed, 0.0f, 1.0e-7f);
+        }
+
+        beginTest("BackingTrackLibrary persists metadata and markers atomically");
+        {
+            practice::BackingTrackLibrary lib(paths);
+            practice::BackingTrackMetadata m;
+            m.title = "Blues in A Minor";
+            m.filePath = wavFile.getFullPathName();
+            m.associatedSceneId = "scene-blues-01";
+            m.tuning = "Eb Standard";
+            m.bpm = 96.0;
+            m.musicalKey = "Am";
+            m.playbackSpeed = 0.85;
+            m.loopEnabled = true;
+            m.loopStartSeconds = 12.5;
+            m.loopEndSeconds = 28.0;
+            m.markers.push_back({ 12.5, "Solo" });
+            m.notes = "Practicar bends";
+            expect(lib.upsertTrack(m));
+
+            const auto list = lib.listTracks();
+            expectEquals(static_cast<int>(list.size()), 1);
+            expectEquals(list[0].title, juce::String("Blues in A Minor"));
+            expectEquals(list[0].associatedSceneId, juce::String("scene-blues-01"));
+            expectWithinAbsoluteError(list[0].playbackSpeed, 0.85, 0.001);
+            expectEquals(static_cast<int>(list[0].markers.size()), 1);
+        }
+
+        tempRoot.deleteRecursively();
+    }
+};
+
+class SessionRecorderTests final : public juce::UnitTest
+{
+public:
+    SessionRecorderTests() : juce::UnitTest("Lock-Free DI + Wet Session Recorder", "OmniTube") {}
+
+    void runTest() override
+    {
+        const auto tempRoot = juce::File::getSpecialLocation(juce::File::tempDirectory)
+                                  .getChildFile("OmniTube5_RecorderTest_" + juce::Uuid().toString());
+        AppPaths paths(tempRoot);
+        expect(paths.ensureUserDirectoriesExist());
+
+        beginTest("Simultaneous DI (mono) + Wet (stereo) 24-bit PCM WAV recording with zero dropped frames");
+        {
+            AudioEngine engine(paths);
+            engine.setEmergencyMute(false);
+            engine.setInputGainLinear(1.0f);
+            engine.setOutputGainLinear(0.5f);
+
+            juce::PluginDescription desc;
+            desc.name = "GainWetTest";
+            desc.version = "1.0.0";
+            expect(engine.loadPluginInstanceForTest(std::make_unique<GainTestPlugin>(), desc, 48000.0, 256));
+
+            juce::String err;
+            expect(engine.getSessionRecorder().startRecording(
+                48000.0,
+                practice::RecordingMode::diAndWet,
+                practice::RecordingBitDepth::pcm24,
+                "Clean Blues",
+                "Stratocaster",
+                110.0,
+                err));
+
+            constexpr int blockSize = 256;
+            constexpr int numBlocks = 100; // 25600 samples (~0.533 s)
+            std::vector<float> di(blockSize);
+            std::vector<float> outL(blockSize);
+            std::vector<float> outR(blockSize);
+
+            for (int b = 0; b < numBlocks; ++b)
+            {
+                for (int i = 0; i < blockSize; ++i)
+                {
+                    const int idx = b * blockSize + i;
+                    di[static_cast<size_t>(i)] = 0.25f * static_cast<float>(std::sin(2.0 * juce::MathConstants<double>::pi * 220.0 * static_cast<double>(idx) / 48000.0));
+                }
+                engine.processSyntheticBlockForTest(di.data(), outL.data(), outR.data(), blockSize);
+                if (b == 50)
+                    engine.getSessionRecorder().addMarker("Chorus");
+            }
+
+            const auto recTel = engine.getRecorderTelemetry();
+            expectEquals(recTel.droppedFrames, static_cast<std::uint64_t>(0));
+
+            practice::RecordingTakeRecord take;
+            expect(engine.getSessionRecorder().stopRecording(take));
+            expectEquals(take.bitDepth, 24);
+            expectEquals(static_cast<int>(take.markers.size()), 1);
+
+            juce::AudioFormatManager fm;
+            fm.registerBasicFormats();
+
+            std::unique_ptr<juce::AudioFormatReader> diReader(fm.createReaderFor(juce::File(take.diFilePath)));
+            std::unique_ptr<juce::AudioFormatReader> wetReader(fm.createReaderFor(juce::File(take.wetFilePath)));
+            expect(diReader != nullptr);
+            expect(wetReader != nullptr);
+            expectEquals(static_cast<int>(diReader->numChannels), 1);
+            expectEquals(static_cast<int>(wetReader->numChannels), 2);
+            expectEquals(static_cast<int>(diReader->lengthInSamples), blockSize * numBlocks);
+            expectEquals(static_cast<int>(wetReader->lengthInSamples), blockSize * numBlocks);
+
+            // Verify takes list discovers the saved take
+            const auto takes = engine.getSessionRecorder().listRecordedTakes();
+            expectEquals(static_cast<int>(takes.size()), 1);
+        }
+
+        beginTest("32-bit float DI-only recording produces valid 32-bit WAV");
+        {
+            practice::SessionRecorder recorder(paths);
+            juce::String err;
+            expect(recorder.startRecording(48000.0,
+                                           practice::RecordingMode::diOnly,
+                                           practice::RecordingBitDepth::float32,
+                                           "Dry DI",
+                                           "Stratocaster",
+                                           120.0,
+                                           err));
+
+            std::vector<float> di(256, 0.3f);
+            for (int b = 0; b < 20; ++b)
+                recorder.pushAudioFromRtThread(di.data(), nullptr, nullptr, 256);
+
+            practice::RecordingTakeRecord take;
+            expect(recorder.stopRecording(take));
+            expectEquals(take.bitDepth, 32);
+            expect(juce::File(take.diFilePath).existsAsFile());
+            expect(take.wetFilePath.isEmpty());
+        }
+
+        tempRoot.deleteRecursively();
+    }
+};
+
+class PracticeSessionTrackerTests final : public juce::UnitTest
+{
+public:
+    PracticeSessionTrackerTests() : juce::UnitTest("Manual Practice Session Tracker", "OmniTube") {}
+
+    void runTest() override
+    {
+        const auto tempRoot = juce::File::getSpecialLocation(juce::File::tempDirectory)
+                                  .getChildFile("OmniTube5_PracticeTrackerTest_" + juce::Uuid().toString());
+        AppPaths paths(tempRoot);
+        expect(paths.ensureUserDirectoriesExist());
+
+        beginTest("Manual start/stop persists session history and total time");
+        {
+            practice::PracticeSessionTracker tracker(paths);
+            expect(!tracker.isSessionActive());
+
+            tracker.startSession("Squier Stratocaster", "Alternate Picking", 115.0, "Limpieza a 120 BPM");
+            expect(tracker.isSessionActive());
+            juce::Thread::sleep(40);
+            expect(tracker.getElapsedSeconds() >= 0.02);
+
+            practice::PracticeSessionRecord saved;
+            expect(tracker.stopAndSaveSession("Buena sesion", 2, saved));
+            expect(!tracker.isSessionActive());
+            expectEquals(saved.recordingsCount, 2);
+            expectEquals(saved.guitarName, juce::String("Squier Stratocaster"));
+
+            practice::PracticeSessionTracker reloaded(paths);
+            const auto all = reloaded.listSessions();
+            expectEquals(static_cast<int>(all.size()), 1);
+            expect(reloaded.getTotalPracticeSeconds() >= 0.02);
+        }
+
+        tempRoot.deleteRecursively();
+    }
+};
+
 static AudioMathTests gAudioMathTests;
 static RecoveryJournalTests gRecoveryJournalTests;
 static AmpliTubeLocatorTests gAmpliTubeLocatorTests;
@@ -1057,4 +1407,8 @@ static AppSettingsTests gAppSettingsTests;
 static OmniTuneQuantitativeTests gOmniTuneQuantitativeTests;
 static GuitarInputChannelIsolationTests gGuitarInputChannelIsolationTests;
 static MetronomeEngineTests gMetronomeEngineTests;
+static SpeedTrainerAndPlayHeadTests gSpeedTrainerAndPlayHeadTests;
+static BackingTrackPlayerTests gBackingTrackPlayerTests;
+static SessionRecorderTests gSessionRecorderTests;
+static PracticeSessionTrackerTests gPracticeSessionTrackerTests;
 } // namespace omnitube::tests
