@@ -39,6 +39,7 @@ public:
 
     void paint(juce::Graphics& g) override;
     void resized() override;
+    bool keyPressed(const juce::KeyPress& key) override;
 
 private:
     void timerCallback() override;
@@ -58,6 +59,7 @@ private:
     void handleReclaimAudio();
     void handleGuitarInputChannelSelected(int hwChannelIndex);
     void refreshGuitarInputSelector();
+    void applyVisualModeSettings();
 
     [[nodiscard]] juce::File findScanWorkerExecutable() const;
 
@@ -79,6 +81,7 @@ private:
     bool safeModeBannerVisible = false;
 
     OmniLookAndFeel lookAndFeel;
+    juce::TooltipWindow tooltipWindow { this, 550 };
 
     // Persistent Master Safety Bar (always visible across all tabs — §7, §19)
     juce::Label titleLabel;

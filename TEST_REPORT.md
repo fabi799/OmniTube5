@@ -91,6 +91,21 @@ Registro real de comprobaciones, compilaciones y pruebas ejecutadas. Ningún res
 - **Regresión VST3 real (`OmniTube5Vst3Probe.exe`)**: **PASS** (`deltaRMS = 0.00 dB`).
 - **Arranque real GUI**: `build\Debug\OmniTube5.exe` y `dist\stable\OmniTube5.exe` -> **PASS** (`GUI OK`, `Responding=True`).
 
+### Fase 9 (`OMNI-090` — Acabado profesional, Actualizador CNG, Instalador, CI SHAs fijados y Soak) (2026-12-07)
+- **Debug WASAPI + Tests**: **PASS** (**54/54 suites, 0 fallos, `2.24 s`**):
+  - `SemanticVersionAndChannelTests`: ordenación SemVer 2.0, filtrado de canales (`stable`/`beta`/`development`) y bloqueo de retrocesos no autorizados.
+  - `UpdateCryptoAndManifestTests`: generación y verificación real de firma **ECDSA P-256** (Windows CNG `bcrypt.dll`) + **SHA-256** streaming, rechazo de manifiesto alterado, clave pública incorrecta, ZIP truncado/corrupto, URLs no-HTTPS y staging atómico.
+  - `UpdateSafetyGuardAndMigrationTests`: bloqueo de reinicio durante grabación/Looper/exportación/audio activo sin MUTE, migración `AppSettings` v1 -> v2 con respaldo `settings.schema1.bak.json`, actualización real entre 2 versiones ZIP preservando datos de usuario y rollback automático tras fallo simulado a mitad de escritura.
+  - `ProlongedAudioSoakTests`: **10 000 bloques consecutivos (~53,3 s de audio simulado @ 48 kHz / 256 muestras)** con `GainTestPlugin` + Metrónomo/Speed Trainer + Looper Record->Play->Overdub + `SessionRecorder` DI+Wet 24-bit + sondeo periódico de `OmniTuneEngine` y FFT `ToneLabAnalyzer`: `0` muestras no finitas, dentro del presupuesto RT (< `5.333 ms/bloque`) y WAV DI/Wet > 50 s íntegros.
+- **Release ASIO (`-PromoteStable`) + Tests**: **PASS** (**54/54 suites, 0 fallos, `0.75 s`**).
+- **Empaquetado completo (`scripts/package.ps1 -Config Release -Channel development`)**: **PASS**
+  - `dist/development/OmniTube5-0.1.0-dev-win-x64-portable.zip` (SHA-256 `2da4c8572aab58163397df0c4434fc6893ff2c2683de600f1a8846e76301835a`)
+  - `dist/development/OmniTube5-0.1.0-dev-win-x64-installer.zip`
+  - `dist/development/update-manifest.json`, `SHA256SUMS.txt` y `RELEASE_NOTES.md`.
+- **Prueba E2E real de instalador, firma ECDSA P-256, actualización y desinstalación (`%TEMP%`, `-NoShortcuts -SkipRegistry`)**: **PASS** (`sign-manifest.ps1` -> `install.ps1` v1 -> actualización v2 con `RollbackBackup=True`, `ManualInstalled=True` -> `uninstall.ps1` con `BinariesRemoved=True`, `UserDataPreserved=True`).
+- **Regresión VST3 real (`OmniTube5Vst3Probe.exe`)**: **PASS** contra `AmpliTube 5.vst3` v5.10.9 (`13752` bytes, `7` muestras de latencia, `deltaRMS = 0.00 dB`).
+- **Arranque real GUI**: `build\Debug\OmniTube5.exe` (`PID=2884`) y `dist\stable\OmniTube5.exe` (`PID=9044`) -> **PASS** (`GUI OK`, `Responding=True`).
+
 ### Fase 8 (`OMNI-080` — Looper, Reamping, MIDI, Mástil/Teoría y Expresión) (2026-12-07)
 - **Debug WASAPI + Tests**: **PASS** (**46/46 suites, 0 fallos, `1.21 s`**):
   - `LooperEngineTests`: Record -> Play -> Overdub -> Undo exacto, Mute, exportación WAV 24-bit legible.
@@ -102,3 +117,18 @@ Registro real de comprobaciones, compilaciones y pruebas ejecutadas. Ningún res
 - **Paquete portable**: `dist/development/OmniTube5-0.1.0-dev-win-x64-portable.zip` (SHA-256 `e296291bb1f32695e725bf51082e8c9ead7a2ea5672a7005decd579b03b2f854`).
 - **Regresión VST3 real (`OmniTube5Vst3Probe.exe`)**: **PASS** (`deltaRMS = 0.00 dB`).
 - **Arranque real GUI**: `build\Debug\OmniTube5.exe` y `dist\stable\OmniTube5.exe` -> **PASS** (`GUI OK`, `Responding=True`).
+
+### Fase 9 (`OMNI-090` — Acabado profesional, Actualizador CNG, Instalador, CI SHAs fijados y Soak) (2026-12-07)
+- **Debug WASAPI + Tests**: **PASS** (**54/54 suites, 0 fallos, `2.24 s`**):
+  - `SemanticVersionAndChannelTests`: ordenación SemVer 2.0, filtrado de canales (`stable`/`beta`/`development`) y bloqueo de retrocesos no autorizados.
+  - `UpdateCryptoAndManifestTests`: generación y verificación real de firma **ECDSA P-256** (Windows CNG `bcrypt.dll`) + **SHA-256** streaming, rechazo de manifiesto alterado, clave pública incorrecta, ZIP truncado/corrupto, URLs no-HTTPS y staging atómico.
+  - `UpdateSafetyGuardAndMigrationTests`: bloqueo de reinicio durante grabación/Looper/exportación/audio activo sin MUTE, migración `AppSettings` v1 -> v2 con respaldo `settings.schema1.bak.json`, actualización real entre 2 versiones ZIP preservando datos de usuario y rollback automático tras fallo simulado a mitad de escritura.
+  - `ProlongedAudioSoakTests`: **10 000 bloques consecutivos (~53,3 s de audio simulado @ 48 kHz / 256 muestras)** con `GainTestPlugin` + Metrónomo/Speed Trainer + Looper Record->Play->Overdub + `SessionRecorder` DI+Wet 24-bit + sondeo periódico de `OmniTuneEngine` y FFT `ToneLabAnalyzer`: `0` muestras no finitas, dentro del presupuesto RT (< `5.333 ms/bloque`) y WAV DI/Wet > 50 s íntegros.
+- **Release ASIO (`-PromoteStable`) + Tests**: **PASS** (**54/54 suites, 0 fallos, `0.75 s`**).
+- **Empaquetado completo (`scripts/package.ps1 -Config Release -Channel development`)**: **PASS**
+  - `dist/development/OmniTube5-0.1.0-dev-win-x64-portable.zip` (SHA-256 `2da4c8572aab58163397df0c4434fc6893ff2c2683de600f1a8846e76301835a`)
+  - `dist/development/OmniTube5-0.1.0-dev-win-x64-installer.zip`
+  - `dist/development/update-manifest.json`, `SHA256SUMS.txt` y `RELEASE_NOTES.md`.
+- **Prueba E2E real de instalador, firma ECDSA P-256, actualización y desinstalación (`%TEMP%`, `-NoShortcuts -SkipRegistry`)**: **PASS** (`sign-manifest.ps1` -> `install.ps1` v1 -> actualización v2 con `RollbackBackup=True`, `ManualInstalled=True` -> `uninstall.ps1` con `BinariesRemoved=True`, `UserDataPreserved=True`).
+- **Regresión VST3 real (`OmniTube5Vst3Probe.exe`)**: **PASS** contra `AmpliTube 5.vst3` v5.10.9 (`13752` bytes, `7` muestras de latencia, `deltaRMS = 0.00 dB`).
+- **Arranque real GUI**: `build\Debug\OmniTube5.exe` (`PID=2884`) y `dist\stable\OmniTube5.exe` (`PID=9044`) -> **PASS** (`GUI OK`, `Responding=True`).

@@ -1,13 +1,18 @@
 #Requires -Version 5.1
 <#
 .SYNOPSIS
-    Packages a built Release x64 OmniTube 5 portable ZIP and SHA-256 checksum manifest.
+    Packages Release x64 OmniTube 5 deliverables:
+    - Portable ZIP
+    - Offline Installer ZIP (with install.ps1, uninstall.ps1, Install-OmniTube5.cmd)
+    - Optional Inno Setup .exe installer (if ISCC.exe is installed locally)
+    - Canonical update-manifest.json
+    - SHA256SUMS.txt & RELEASE_NOTES.md
 #>
 
 param(
     [ValidateSet("Release")]
     [string]$Config = "Release",
-    [ValidateSet("development", "stable")]
+    [ValidateSet("development", "beta", "stable")]
     [string]$Channel = "development"
 )
 
@@ -17,43 +22,132 @@ $ProgressPreference = "SilentlyContinue"
 
 $repoRoot = Split-Path -Parent $PSScriptRoot
 $version = (Get-Content (Join-Path $repoRoot "VERSION") -Raw).Trim()
+
 $sourceExe = Join-Path $repoRoot "dist\$Channel\OmniTube5.exe"
-if ($Channel -eq "development") {
+if (-not (Test-Path $sourceExe)) {
     $sourceExe = Join-Path $repoRoot "dist\development\$Config\OmniTube5.exe"
 }
-
 if (-not (Test-Path $sourceExe)) {
     Write-Error "No se encontro ejecutable en $sourceExe. Compila primero con .\scripts\build.ps1 -Config Release."
     exit 1
 }
 
-$stageDir = Join-Path $repoRoot "dist\staging\OmniTube5-$version-win-x64"
-if (Test-Path $stageDir) { Remove-Item -Recurse -Force $stageDir }
-New-Item -ItemType Directory -Force -Path $stageDir | Out-Null
-
-Copy-Item -Force $sourceExe (Join-Path $stageDir "OmniTube5.exe")
-$sourceWorker = Join-Path (Split-Path -Parent $sourceExe) "OmniTube5ScanWorker.exe"
-if (Test-Path $sourceWorker) {
-    Copy-Item -Force $sourceWorker (Join-Path $stageDir "OmniTube5ScanWorker.exe")
-}
-foreach ($doc in @("README.md", "CHANGELOG.md", "THIRD_PARTY_LICENSES.md", "KNOWN_ISSUES.md", "VERSION")) {
-    $docPath = Join-Path $repoRoot $doc
-    if (Test-Path $docPath) {
-        Copy-Item -Force $docPath (Join-Path $stageDir $doc)
-    }
-}
+$sourceDir = Split-Path -Parent $sourceExe
+$sourceWorker = Join-Path $sourceDir "OmniTube5ScanWorker.exe"
 
 $outDir = Join-Path $repoRoot "dist\$Channel"
 New-Item -ItemType Directory -Force -Path $outDir | Out-Null
-$zipPath = Join-Path $outDir "OmniTube5-$version-win-x64-portable.zip"
-if (Test-Path $zipPath) { Remove-Item -Force $zipPath }
 
-Compress-Archive -Path (Join-Path $stageDir "*") -DestinationPath $zipPath
-$hash = (Get-FileHash -Algorithm SHA256 -Path $zipPath).Hash.ToLowerInvariant()
-$manifestPath = Join-Path $outDir "SHA256SUMS.txt"
-"$hash  $(Split-Path -Leaf $zipPath)" | Set-Content -Encoding UTF8 $manifestPath
+# 1. Stage Portable Bundle
+$portableStage = Join-Path $repoRoot "dist\staging\portable-$version"
+if (Test-Path $portableStage) { Remove-Item -Recurse -Force $portableStage }
+New-Item -ItemType Directory -Force -Path $portableStage | Out-Null
 
-Remove-Item -Recurse -Force $stageDir
-Write-Host "[OK] Paquete portable generado: $zipPath" -ForegroundColor Green
-Write-Host "[OK] SHA-256: $hash" -ForegroundColor Green
+Copy-Item -Force $sourceExe (Join-Path $portableStage "OmniTube5.exe")
+if (Test-Path $sourceWorker) {
+    Copy-Item -Force $sourceWorker (Join-Path $portableStage "OmniTube5ScanWorker.exe")
+}
+foreach ($doc in @("README.md", "CHANGELOG.md", "THIRD_PARTY_LICENSES.md", "KNOWN_ISSUES.md", "VERSION")) {
+    $docPath = Join-Path $repoRoot $doc
+    if (Test-Path $docPath) { Copy-Item -Force $docPath (Join-Path $portableStage $doc) }
+}
+$manualPath = Join-Path $repoRoot "docs\MANUAL_USUARIO.md"
+if (Test-Path $manualPath) {
+    $docsStage = Join-Path $portableStage "docs"
+    New-Item -ItemType Directory -Force -Path $docsStage | Out-Null
+    Copy-Item -Force $manualPath (Join-Path $docsStage "MANUAL_USUARIO.md")
+}
+
+$portableZip = Join-Path $outDir "OmniTube5-$version-win-x64-portable.zip"
+if (Test-Path $portableZip) { Remove-Item -Force $portableZip }
+Compress-Archive -Path (Join-Path $portableStage "*") -DestinationPath $portableZip
+
+# 2. Stage Self-Contained Installer Bundle
+$installerStage = Join-Path $repoRoot "dist\staging\installer-$version"
+if (Test-Path $installerStage) { Remove-Item -Recurse -Force $installerStage }
+New-Item -ItemType Directory -Force -Path $installerStage | Out-Null
+
+Copy-Item -Recurse -Force (Join-Path $portableStage "*") $installerStage
+Copy-Item -Force (Join-Path $repoRoot "scripts\install.ps1") (Join-Path $installerStage "install.ps1")
+Copy-Item -Force (Join-Path $repoRoot "scripts\uninstall.ps1") (Join-Path $installerStage "uninstall.ps1")
+@"
+@echo off
+powershell.exe -ExecutionPolicy Bypass -File "%~dp0install.ps1" -SourceDir "%~dp0"
+pause
+"@ | Set-Content -Encoding ASCII (Join-Path $installerStage "Install-OmniTube5.cmd")
+
+$installerZip = Join-Path $outDir "OmniTube5-$version-win-x64-installer.zip"
+if (Test-Path $installerZip) { Remove-Item -Force $installerZip }
+Compress-Archive -Path (Join-Path $installerStage "*") -DestinationPath $installerZip
+
+# 3. Optional Inno Setup .exe if ISCC.exe is installed
+$setupExe = $null
+$isccCandidates = @(
+    "C:\Program Files (x86)\Inno Setup 6\ISCC.exe",
+    "C:\Program Files\Inno Setup 6\ISCC.exe",
+    (Join-Path $env:LOCALAPPDATA "Programs\Inno Setup 6\ISCC.exe")
+)
+$isccExe = $null
+foreach ($c in $isccCandidates) {
+    if ($c -and (Test-Path $c)) { $isccExe = $c; break }
+}
+if ($isccExe) {
+    $issFile = Join-Path $repoRoot "scripts\OmniTube5.iss"
+    & $isccExe "/DAppVersion=$version" "/DStageDir=$installerStage" "/DOutputDir=$outDir" $issFile
+    if ($LASTEXITCODE -eq 0) {
+        $candidateExe = Join-Path $outDir "OmniTube5-$version-win-x64-setup.exe"
+        if (Test-Path $candidateExe) { $setupExe = $candidateExe }
+    }
+}
+
+# 4. Generate RELEASE_NOTES.md
+$releaseNotesPath = Join-Path $outDir "RELEASE_NOTES.md"
+$notesContent = @"
+# OmniTube 5 v$version ($Channel)
+
+- Plataforma: Windows 10/11 x64
+- Proteccion de datos: %LOCALAPPDATA%\OmniTube5\ y presets de AmpliTube 5 se conservan intactos al actualizar o desinstalar.
+- Aviso SmartScreen: ejecutable sin firma Authenticode comercial; Windows SmartScreen puede solicitar confirmacion manual.
+- Consulta CHANGELOG.md y KNOWN_ISSUES.md para el detalle completo de cambios y pruebas fisicas locales pendientes.
+"@
+Set-Content -Encoding UTF8 -Path $releaseNotesPath -Value $notesContent
+
+# 5. Generate canonical update-manifest.json (matching omnitube::updater::UpdateManifest)
+$portableHash = (Get-FileHash -Algorithm SHA256 -Path $portableZip).Hash.ToLowerInvariant()
+$portableSize = (Get-Item $portableZip).Length
+$manifestObj = [ordered]@{
+    manifestVersion      = 1
+    version              = $version
+    channel              = $Channel
+    publishedUtc         = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
+    releaseNotes         = $notesContent
+    minCompatibleVersion = "0.1.0"
+    packageFileName      = (Split-Path -Leaf $portableZip)
+    packageUrl           = ""
+    packageSizeBytes     = $portableSize
+    sha256Hex            = $portableHash
+    signatureBase64      = ""
+    previousVersions     = @()
+}
+$manifestPath = Join-Path $outDir "update-manifest.json"
+$manifestObj | ConvertTo-Json -Depth 6 | Set-Content -Encoding UTF8 $manifestPath
+
+# 6. Generate SHA256SUMS.txt covering all generated deliverables
+$artifacts = @($portableZip, $installerZip, $manifestPath)
+if ($setupExe) { $artifacts += $setupExe }
+$sumLines = @()
+foreach ($art in $artifacts) {
+    $h = (Get-FileHash -Algorithm SHA256 -Path $art).Hash.ToLowerInvariant()
+    $sumLines += "$h  $(Split-Path -Leaf $art)"
+}
+$sumsPath = Join-Path $outDir "SHA256SUMS.txt"
+$sumLines | Set-Content -Encoding UTF8 $sumsPath
+
+Remove-Item -Recurse -Force $portableStage
+Remove-Item -Recurse -Force $installerStage
+
+Write-Host "[OK] Paquete portable:   $portableZip" -ForegroundColor Green
+Write-Host "[OK] Paquete instalador: $installerZip" -ForegroundColor Green
+Write-Host "[OK] Manifiesto update:  $manifestPath" -ForegroundColor Green
+Write-Host "[OK] SHA-256 (portable): $portableHash" -ForegroundColor Cyan
 exit 0

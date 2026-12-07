@@ -51,3 +51,21 @@ Registro de decisiones arquitectónicas (ADR). Estado actual: **ADR-0001 ACCEPTE
 - C++/JUCE 9.0.6/CMake/MSVC queda seleccionado provisionalmente; licencias JUCE/ASIO verificadas sobre `JUCE.spdx.json` y `LICENSE.txt` locales; WASAPI habilitado por defecto y ASIO configurable vía `OMNITUBE_ENABLE_ASIO` (§32.2).
 - Hosting VST3 en proceso documentado con `RecoveryJournal` (candidato, `last_known_good`, copia anterior, marcador previo `pending_attempt.json` y Modo Seguro sin bucle de recarga); el aislamiento de escaneo en subproceso no equivale a aislamiento de ejecución (§32.1).
 
+## ADR-0002 — Actualizador seguro nativo Windows CNG (ECDSA P-256 + SHA-256) e instalador por usuario
+
+- **Estado**: **ACCEPTED** (2026-12-07).
+- **Tarea**: `OMNI-090` (§27.4, §27.6–§27.11, §31).
+- **Evaluación de Velopack (§27.6)**:
+  - Velopack (`Velopack.C` + CLI `vpk` + bootstrapper `Update.exe`) requiere instalar el SDK de .NET/CLI adicional y está orientado principalmente a feeds públicos o servidores propios; en este entorno Windows 11 no están instalados .NET SDK, `vpk` ni Inno Setup, y el repositorio es **privado** (`fabi799/OmniTube5`) donde no se permiten tokens incrustados en binarios.
+- **Decisión**:
+  - Implementar un motor nativo auditable sin dependencias externas en `src/updater/UpdateManager.h/.cpp` apoyado en las APIs oficiales de Windows:
+    - **Windows CNG (`bcrypt.dll`)**: verificación criptográfica **ECDSA P-256** (`BCRYPT_ECCPUBLIC_BLOB` 72 bytes + firma 64 bytes `(r||s)`) y cálculo **SHA-256** por streaming (64 KB) sobre paquetes ZIP. Compatible bit a bit con `.NET ECDsaCng` usado en `scripts/sign-manifest.ps1`.
+    - **Windows Credential Manager (`advapi32.dll`, `CredReadW`/`CredWriteW`/`CredDeleteW`)**: almacenamiento opcional revocable de un token de solo lectura (`OmniTube5/UpdateReadOnlyToken`) sin guardarlo jamás en Git, JSON ni en el binario.
+    - **`UpdateSafetyGuard`**: bloquea cualquier reinicio automático durante grabación, Looper activo, guardado de escena, exportación o audio activo sin MUTE, priorizando «Instalar al cerrar» tras liberar `AudioEngine` y VST3.
+  - **Instalador Windows x64 por usuario**: `scripts/install.ps1` + `scripts/uninstall.ps1` (instalación en `%LOCALAPPDATA%\Programs\OmniTube5`, respaldo automático en `rollback\<versión>\`, registro `HKCU\...\Uninstall\OmniTube5` y preservación estricta de `%LOCALAPPDATA%\OmniTube5\`) más plantilla `scripts/OmniTube5.iss` para compilar `setup.exe` cuando Inno Setup 6 esté disponible.
+  - **CI / Releases**: `.github/workflows/ci.yml` (`contents: read`) y `.github/workflows/release.yml` (solo `workflow_dispatch` creando Release en borrador `--draft`), con todas las acciones externas fijadas a commits SHA de 40 caracteres verificados.
+- **Limitaciones documentadas**:
+  - Los binarios sin certificado Authenticode de confianza pública mostrarán advertencias de **Windows SmartScreen**.
+  - Las claves privadas de firma ECDSA P-256 se generan y almacenan exclusivamente fuera del repositorio (`%USERPROFILE%\.omnitube5-signing\`).
+
+

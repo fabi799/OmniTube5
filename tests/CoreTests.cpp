@@ -18,11 +18,13 @@
 #include "tonelab/ToneLabAnalyzer.h"
 #include "tuner/OmniTuneEngine.h"
 #include "tuner/TuningDefinitions.h"
+#include "updater/UpdateManager.h"
 
 #include <juce_audio_formats/juce_audio_formats.h>
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_core/juce_core.h>
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <iomanip>
@@ -1887,6 +1889,406 @@ public:
     }
 };
 
+// ===========================================================================
+// Phase 9 (OMNI-090) — Updater Security, Schema Migration & 10k-Block Soak
+// ===========================================================================
+
+class SemanticVersionAndChannelTests final : public juce::UnitTest
+{
+public:
+    SemanticVersionAndChannelTests() : juce::UnitTest("SemanticVersionAndChannelTests", "Updater") {}
+
+    void runTest() override
+    {
+        beginTest("Parses and orders SemVer including prereleases");
+        {
+            const auto vDev = updater::SemanticVersion::parse("0.1.0-dev");
+            const auto vBeta = updater::SemanticVersion::parse("0.1.0-beta.1");
+            const auto vRel = updater::SemanticVersion::parse("0.1.0");
+            const auto vNext = updater::SemanticVersion::parse("0.2.0");
+            const auto vMajor = updater::SemanticVersion::parse("1.0.0");
+
+            expect(vDev.valid && vBeta.valid && vRel.valid && vNext.valid && vMajor.valid);
+            expect(vBeta.compare(vDev) < 0); // alphabetical 'beta' < 'dev'
+            expect(vDev.compare(vRel) < 0);  // prerelease < release
+            expect(vBeta.compare(vRel) < 0);
+            expect(vRel.compare(vNext) < 0);
+            expect(vNext.compare(vMajor) < 0);
+
+            expect(!updater::SemanticVersion::parse("not-a-version").valid);
+            expect(!updater::SemanticVersion::parse("1.2").valid);
+            expect(!updater::SemanticVersion::parse("1.2.3-").valid);
+        }
+
+        beginTest("Enforces channel eligibility and blocks unauthorized downgrades");
+        {
+            juce::String reason;
+            // Stable channel rejects beta & dev manifests
+            expect(!updater::UpdateManager::isVersionUpgradeAllowed(
+                "0.1.0", "0.2.0-beta.1", updater::UpdateChannel::stable, updater::UpdateChannel::beta, false, &reason));
+            expect(updater::UpdateManager::isVersionUpgradeAllowed(
+                "0.1.0", "0.2.0", updater::UpdateChannel::stable, updater::UpdateChannel::stable, false, &reason));
+
+            // Beta accepts stable & beta, rejects development
+            expect(updater::UpdateManager::isVersionUpgradeAllowed(
+                "0.1.0", "0.2.0-beta.1", updater::UpdateChannel::beta, updater::UpdateChannel::beta, false, &reason));
+            expect(!updater::UpdateManager::isVersionUpgradeAllowed(
+                "0.1.0", "0.2.0-dev", updater::UpdateChannel::beta, updater::UpdateChannel::development, false, &reason));
+
+            // Downgrade blocked unless allowRollback == true
+            expect(!updater::UpdateManager::isVersionUpgradeAllowed(
+                "0.2.0", "0.1.0", updater::UpdateChannel::stable, updater::UpdateChannel::stable, false, &reason));
+            expect(updater::UpdateManager::isVersionUpgradeAllowed(
+                "0.2.0", "0.1.0", updater::UpdateChannel::stable, updater::UpdateChannel::stable, true, &reason));
+        }
+    }
+};
+
+class UpdateCryptoAndManifestTests final : public juce::UnitTest
+{
+public:
+    UpdateCryptoAndManifestTests() : juce::UnitTest("UpdateCryptoAndManifestTests", "Updater") {}
+
+    void runTest() override
+    {
+        ScopedTempDir temp;
+        const auto& root = temp.get();
+        const AppPaths paths(root.getChildFile("userdata"));
+        expect(paths.ensureUserDirectoriesExist());
+
+        beginTest("Enforces HTTPS-only remote URLs");
+        {
+            expect(updater::UpdateManager::isAllowedRemoteUrl("https://github.com/fabi799/OmniTube5/releases/latest"));
+            expect(!updater::UpdateManager::isAllowedRemoteUrl("http://example.com/update.zip"));
+            expect(!updater::UpdateManager::isAllowedRemoteUrl("file:///C:/temp/update.zip"));
+            expect(!updater::UpdateManager::isAllowedRemoteUrl(""));
+            expect(!updater::UpdateManager::isAllowedRemoteUrl("https://bad url with spaces"));
+        }
+
+        beginTest("Verifies real CNG ECDSA P-256 signature + SHA-256 and rejects tampered/corrupt packages");
+        {
+            juce::MemoryBlock pubKey;
+            juce::MemoryBlock privKey;
+            juce::String err;
+            expect(updater::CryptoVerifier::generateEphemeralKeyPairForTest(pubKey, privKey, err));
+            expectEquals(static_cast<int>(pubKey.getSize()), 72);
+            expectEquals(static_cast<int>(privKey.getSize()), 104);
+
+            // Build a real valid ZIP package
+            const auto srcFile = root.getChildFile("OmniTube5.exe");
+            expect(srcFile.replaceWithText("OMNITUBE5_BINARY_V020_PAYLOAD"));
+            const auto verFile = root.getChildFile("VERSION");
+            expect(verFile.replaceWithText("0.2.0"));
+
+            const auto zipFile = root.getChildFile("OmniTube5-0.2.0-win-x64-portable.zip");
+            {
+                juce::ZipFile::Builder builder;
+                builder.addFile(srcFile, 5, "OmniTube5.exe");
+                builder.addFile(verFile, 5, "VERSION");
+                auto out = zipFile.createOutputStream();
+                expect(out != nullptr);
+                expect(builder.writeToStream(*out, nullptr));
+            }
+
+            juce::String zipSha;
+            expect(updater::CryptoVerifier::computeFileSha256Hex(zipFile, zipSha, err));
+            expectEquals(zipSha.length(), 64);
+
+            updater::UpdateManifest manifest;
+            manifest.version = "0.2.0";
+            manifest.channel = updater::UpdateChannel::stable;
+            manifest.publishedUtc = "2026-12-07T12:00:00Z";
+            manifest.releaseNotes = "Release de prueba 0.2.0";
+            manifest.minCompatibleVersion = "0.1.0";
+            manifest.packageFileName = zipFile.getFileName();
+            manifest.packageUrl = "https://github.com/fabi799/OmniTube5/releases/download/v0.2.0/OmniTube5-0.2.0-win-x64-portable.zip";
+            manifest.packageSizeBytes = zipFile.getSize();
+            manifest.sha256Hex = zipSha;
+
+            const auto payload = updater::UpdateManifest::canonicalPayload(manifest);
+            expect(updater::CryptoVerifier::signEcdsaP256ForTest(privKey, payload, manifest.signatureBase64, err));
+
+            const auto manifestFile = root.getChildFile("update-manifest.json");
+            expect(RecoveryJournal::writeAtomicTextFile(manifestFile, updater::UpdateManifest::toJson(manifest)));
+
+            updater::UpdateManager mgr(paths, pubKey);
+
+            // 1) Valid signed manifest + intact ZIP -> PASS
+            const auto okRes = mgr.verifyLocalPackageAndManifest(manifestFile, zipFile, "0.1.0-dev", updater::UpdateChannel::stable);
+            expect(okRes.ok && okRes.signatureValid && okRes.hashValid && okRes.sizeValid && okRes.versionAllowed);
+
+            // 2) Wrong public key -> MUST FAIL signature check
+            juce::MemoryBlock otherPub;
+            juce::MemoryBlock otherPriv;
+            expect(updater::CryptoVerifier::generateEphemeralKeyPairForTest(otherPub, otherPriv, err));
+            updater::UpdateManager wrongKeyMgr(paths, otherPub);
+            const auto badSigRes = wrongKeyMgr.verifyLocalPackageAndManifest(manifestFile, zipFile, "0.1.0-dev", updater::UpdateChannel::stable);
+            expect(!badSigRes.ok && !badSigRes.signatureValid);
+
+            // 3) Tampered manifest version with old signature -> MUST FAIL
+            auto tampered = manifest;
+            tampered.version = "0.9.9";
+            const auto tamperedFile = root.getChildFile("tampered-manifest.json");
+            expect(RecoveryJournal::writeAtomicTextFile(tamperedFile, updater::UpdateManifest::toJson(tampered)));
+            const auto tamperRes = mgr.verifyLocalPackageAndManifest(tamperedFile, zipFile, "0.1.0-dev", updater::UpdateChannel::stable);
+            expect(!tamperRes.ok && !tamperRes.signatureValid);
+
+            // 4) Truncated/corrupt ZIP -> MUST FAIL size/hash check
+            const auto corruptZip = root.getChildFile("corrupt.zip");
+            expect(corruptZip.replaceWithText("TRUNCATED"));
+            const auto corruptRes = mgr.verifyLocalPackageAndManifest(manifestFile, corruptZip, "0.1.0-dev", updater::UpdateChannel::stable);
+            expect(!corruptRes.ok && !corruptRes.sizeValid);
+
+            // 5) Stage verified update for install-on-exit
+            expect(mgr.stageVerifiedUpdateForInstallOnExit(manifest, zipFile, err));
+            updater::UpdateManifest stagedM;
+            juce::File stagedZ;
+            expect(mgr.hasPendingStagedUpdate(&stagedM, &stagedZ));
+            expectEquals(stagedM.version, juce::String("0.2.0"));
+            expect(stagedZ.existsAsFile());
+            expect(mgr.clearPendingStagedUpdate());
+            expect(!mgr.hasPendingStagedUpdate());
+        }
+    }
+};
+
+class UpdateSafetyGuardAndMigrationTests final : public juce::UnitTest
+{
+public:
+    UpdateSafetyGuardAndMigrationTests() : juce::UnitTest("UpdateSafetyGuardAndMigrationTests", "Updater") {}
+
+    void runTest() override
+    {
+        ScopedTempDir temp;
+        const auto& root = temp.get();
+
+        beginTest("UpdateSafetyGuard blocks restart during recording, looper, export, or unmuted audio");
+        {
+            updater::UpdateSafetyGuard::ActivitySnapshot idle;
+            expect(updater::UpdateSafetyGuard::evaluate(idle).canRestartNow);
+
+            auto rec = idle;
+            rec.isRecording = true;
+            expect(!updater::UpdateSafetyGuard::evaluate(rec).canRestartNow);
+
+            auto loop = idle;
+            loop.isLooperWriting = true;
+            expect(!updater::UpdateSafetyGuard::evaluate(loop).canRestartNow);
+
+            auto live = idle;
+            live.isAudioActiveUnmuted = true;
+            expect(!updater::UpdateSafetyGuard::evaluate(live).canRestartNow);
+
+            auto exp = idle;
+            exp.isExporting = true;
+            expect(!updater::UpdateSafetyGuard::evaluate(exp).canRestartNow);
+        }
+
+        beginTest("AppSettings v1->v2 migration preserves all user settings and creates v1 recovery backup");
+        {
+            const AppPaths paths(root.getChildFile("userdata_mig"));
+            expect(paths.ensureUserDirectoriesExist());
+
+            const juce::String v1Json =
+                "{\"schemaVersion\":1,\"customPresetsDir\":\"C:\\\\Presets\",\"lastUsedSceneId\":\"scene-rock\","
+                "\"autoLoadLastSceneOnStartup\":true,\"guitarInputChannelIndex\":1,"
+                "\"defaultGuitarName\":\"Squier Affinity Stratocaster HSS\"}";
+            expect(RecoveryJournal::writeAtomicTextFile(paths.getConfigDir().getChildFile("settings.json"), v1Json));
+
+            AppSettings store(paths);
+            const auto migrated = store.load();
+            expectEquals(migrated.schemaVersion, 2);
+            expectEquals(migrated.guitarInputChannelIndex, 1);
+            expectEquals(migrated.lastUsedSceneId, juce::String("scene-rock"));
+            expect(migrated.autoLoadLastSceneOnStartup);
+            expectEquals(migrated.updateChannel, juce::String("stable"));
+            expect(migrated.installUpdatesOnExit);
+
+            // Recovery backup of v1 schema must exist
+            expect(paths.getConfigDir().getChildFile("settings.schema1.bak.json").existsAsFile());
+        }
+
+        beginTest("Two-version ZIP upgrade preserves user data and auto-rolls back on interrupted install");
+        {
+            const auto installDir = root.getChildFile("ProgramFiles_OmniTube5");
+            const auto userDataDir = root.getChildFile("LocalAppData_OmniTube5");
+            const AppPaths paths(userDataDir);
+            expect(paths.ensureUserDirectoriesExist());
+
+            // Seed user data (scenes, recordings, settings)
+            const auto userSceneFile = paths.getScenesDir().getChildFile("my_rock_scene.json");
+            expect(userSceneFile.replaceWithText("{\"scene\":\"MyRockTone\"}"));
+            const auto userRecFile = paths.getRecordingsDir().getChildFile("take1_di.wav");
+            expect(userRecFile.replaceWithText("FAKE_WAV_USER_RECORDING"));
+
+            // Seed v0.1.0 installation
+            expect(installDir.createDirectory());
+            expect(installDir.getChildFile("OmniTube5.exe").replaceWithText("BINARY_V010"));
+            expect(installDir.getChildFile("VERSION").replaceWithText("0.1.0"));
+
+            // Create v0.2.0 update ZIP
+            const auto v2Src = root.getChildFile("v2_src");
+            expect(v2Src.createDirectory());
+            expect(v2Src.getChildFile("OmniTube5.exe").replaceWithText("BINARY_V020"));
+            expect(v2Src.getChildFile("VERSION").replaceWithText("0.2.0"));
+            const auto v2Zip = root.getChildFile("OmniTube5-0.2.0.zip");
+            {
+                juce::ZipFile::Builder builder;
+                builder.addFile(v2Src.getChildFile("OmniTube5.exe"), 5, "OmniTube5.exe");
+                builder.addFile(v2Src.getChildFile("VERSION"), 5, "VERSION");
+                auto out = v2Zip.createOutputStream();
+                expect(out != nullptr && builder.writeToStream(*out, nullptr));
+            }
+
+            // 1) Simulate interrupted update -> MUST roll back cleanly to v0.1.0
+            const auto failRes = updater::UpdateManager::applyPackageToInstallDirWithRollback(
+                v2Zip, installDir, userDataDir, "0.1.0", true);
+            expect(!failRes.ok && failRes.rolledBack);
+            expectEquals(installDir.getChildFile("OmniTube5.exe").loadFileAsString(), juce::String("BINARY_V010"));
+            expectEquals(userSceneFile.loadFileAsString(), juce::String("{\"scene\":\"MyRockTone\"}"));
+
+            // 2) Apply full upgrade v0.1.0 -> v0.2.0 -> MUST succeed & preserve user data & keep rollback backup
+            const auto okRes = updater::UpdateManager::applyPackageToInstallDirWithRollback(
+                v2Zip, installDir, userDataDir, "0.1.0", false);
+            expect(okRes.ok && !okRes.rolledBack);
+            expectEquals(installDir.getChildFile("OmniTube5.exe").loadFileAsString(), juce::String("BINARY_V020"));
+            expectEquals(installDir.getChildFile("VERSION").loadFileAsString(), juce::String("0.2.0"));
+            expectEquals(userSceneFile.loadFileAsString(), juce::String("{\"scene\":\"MyRockTone\"}"));
+            expectEquals(userRecFile.loadFileAsString(), juce::String("FAKE_WAV_USER_RECORDING"));
+
+            const auto rbList = updater::UpdateManager::listAvailableRollbackVersions(installDir);
+            expect(rbList.contains("0.1.0"));
+
+            // 3) Manual rollback back to v0.1.0
+            juce::String rbErr;
+            expect(updater::UpdateManager::restoreRollbackVersion(installDir, "0.1.0", rbErr));
+            expectEquals(installDir.getChildFile("OmniTube5.exe").loadFileAsString(), juce::String("BINARY_V010"));
+            expectEquals(userRecFile.loadFileAsString(), juce::String("FAKE_WAV_USER_RECORDING"));
+        }
+    }
+};
+
+class ProlongedAudioSoakTests final : public juce::UnitTest
+{
+public:
+    ProlongedAudioSoakTests() : juce::UnitTest("ProlongedAudioSoakTests", "Soak") {}
+
+    void runTest() override
+    {
+        beginTest("10,000 consecutive RT blocks (~53.3 s @ 48 kHz) with VST3 double, Metronome, Looper, Recorder, OmniTune & FFT");
+        {
+            ScopedTempDir temp;
+            const AppPaths paths(temp.get());
+            expect(paths.ensureUserDirectoriesExist());
+
+            AudioEngine engine(paths);
+            juce::PluginDescription desc;
+            desc.name = "SoakGainPlugin";
+            desc.version = "1.0.0";
+            desc.pluginFormatName = "VST3";
+            expect(engine.loadPluginInstanceForTest(std::make_unique<GainTestPlugin>(), desc, 48000.0, 256));
+            engine.setEmergencyMute(false);
+            engine.setInputGainLinear(1.0f);
+            engine.setOutputGainLinear(0.5f);
+
+            // Enable Metronome + Speed Trainer + Looper + Simultaneous DI/Wet Recording
+            engine.getMetronome().setBpm(120.0);
+            practice::SpeedTrainerConfig stCfg;
+            stCfg.enabled = true;
+            stCfg.startBpm = 120.0;
+            stCfg.targetBpm = 140.0;
+            stCfg.stepBpm = 5.0;
+            stCfg.barsPerRound = 4;
+            engine.getMetronome().setSpeedTrainerConfig(stCfg);
+            engine.getMetronome().setRunning(true);
+
+            engine.getLooper().setBarSyncEnabled(false);
+            engine.getLooper().triggerRecordOrPlay(); // start recording loop
+
+            juce::String recErr;
+            expect(engine.getSessionRecorder().startRecording(
+                48000.0,
+                practice::RecordingMode::diAndWet,
+                practice::RecordingBitDepth::pcm24,
+                "SoakScene",
+                "Squier Affinity Stratocaster HSS",
+                120.0,
+                recErr));
+
+            tuner::OmniTuneEngine tunerEngine;
+            std::vector<float> di(256, 0.0f);
+            std::vector<float> outL(256, 0.0f);
+            std::vector<float> outR(256, 0.0f);
+            std::vector<float> fftBuf(4096, 0.0f);
+
+            constexpr int kTotalBlocks = 10000;
+            double phase = 0.0;
+            const double phaseInc = 2.0 * juce::MathConstants<double>::pi * 220.0 / 48000.0;
+            int nonFiniteSamples = 0;
+
+            const auto tStart = std::chrono::steady_clock::now();
+            for (int blk = 0; blk < kTotalBlocks; ++blk)
+            {
+                for (int i = 0; i < 256; ++i)
+                {
+                    di[static_cast<size_t>(i)] = 0.25f * static_cast<float>(std::sin(phase));
+                    phase += phaseInc;
+                }
+
+                if (blk == 500)
+                    engine.getLooper().triggerRecordOrPlay(); // switch to Play
+                else if (blk == 1000)
+                    engine.getLooper().triggerRecordOrPlay(); // Overdub
+                else if (blk == 1500)
+                    engine.getLooper().triggerRecordOrPlay(); // Play
+
+                engine.processSyntheticBlockForTest(di.data(), outL.data(), outR.data(), 256);
+
+                for (int i = 0; i < 256; ++i)
+                {
+                    if (!std::isfinite(outL[static_cast<size_t>(i)]) || !std::isfinite(outR[static_cast<size_t>(i)]))
+                        ++nonFiniteSamples;
+                }
+
+                // Simulate UI thread polling tuner & FFT every 250 blocks
+                if ((blk % 250) == 249)
+                {
+                    const auto reading = tunerEngine.pollFromAudioEngine(engine, 1.0 / 30.0);
+                    expect(std::isfinite(reading.measuredHz));
+
+                    double srOut = 0.0;
+                    if (engine.copyRecentWetSamples(fftBuf.data(), 4096, srOut))
+                    {
+                        const auto spec = tonelab::computeSpectrum(fftBuf.data(), 4096, srOut, 4096, tonelab::WindowType::hann);
+                        expect(!spec.magnitudesDb.empty() && std::isfinite(spec.peakFrequencyHz));
+                    }
+                }
+            }
+            const auto tEnd = std::chrono::steady_clock::now();
+            const double elapsedMs = std::chrono::duration<double, std::milli>(tEnd - tStart).count();
+            const double avgBlockMs = elapsedMs / static_cast<double>(kTotalBlocks);
+
+            practice::RecordingTakeRecord recRecord;
+            const bool recStopped = engine.getSessionRecorder().stopRecording(recRecord);
+            const auto telem = engine.getTelemetrySnapshot();
+
+            logMessage("ProlongedAudioSoakTests: 10,000 blocks (~53.3 s audio) processed in "
+                       + juce::String(elapsedMs, 1) + " ms (avg " + juce::String(avgBlockMs, 4) + " ms/block, RT budget 5.333 ms)");
+
+            expectEquals(nonFiniteSamples, 0);
+            expectEquals(static_cast<int>(telem.nonFiniteBlocks), 0);
+            expect(telem.blocksProcessed >= static_cast<std::uint64_t>(kTotalBlocks));
+            expect(avgBlockMs < 5.333); // Must stay strictly within real-time budget
+            expect(recStopped);
+            expect(juce::File(recRecord.diFilePath).existsAsFile());
+            expect(juce::File(recRecord.wetFilePath).existsAsFile());
+            expect(recRecord.durationSeconds > 50.0);
+
+            engine.unloadVst3Plugin();
+        }
+    }
+};
+
 static AudioMathTests gAudioMathTests;
 static RecoveryJournalTests gRecoveryJournalTests;
 static AmpliTubeLocatorTests gAmpliTubeLocatorTests;
@@ -1910,4 +2312,8 @@ static ReampEngineTests gReampEngineTests;
 static MidiControllerTests gMidiControllerTests;
 static MusicTheoryEngineTests gMusicTheoryEngineTests;
 static PracticeMetricsTests gPracticeMetricsTests;
+static SemanticVersionAndChannelTests gSemanticVersionAndChannelTests;
+static UpdateCryptoAndManifestTests gUpdateCryptoAndManifestTests;
+static UpdateSafetyGuardAndMigrationTests gUpdateSafetyGuardAndMigrationTests;
+static ProlongedAudioSoakTests gProlongedAudioSoakTests;
 } // namespace omnitube::tests

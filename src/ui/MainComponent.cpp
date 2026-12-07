@@ -48,6 +48,7 @@ MainComponent::MainComponent(const AppPaths& paths,
       settingsComponent(paths, ampliTubeInfo)
 {
     setLookAndFeel(&lookAndFeel);
+    setWantsKeyboardFocus(true);
 
     titleLabel.setText(juce::String(kAppName) + juce::String::fromUTF8(" — ") + kAppSubtitle,
                        juce::dontSendNotification);
@@ -93,6 +94,9 @@ MainComponent::MainComponent(const AppPaths& paths,
 
     // Persistent Master Safety Bar
     emergencyMuteButton.setButtonText("MUTE DE EMERGENCIA (ACTIVO)");
+    emergencyMuteButton.setTitle("Mute de emergencia");
+    emergencyMuteButton.setDescription(juce::String::fromUTF8("Silencia inmediatamente toda salida de audio (atajo Ctrl+M o F12)."));
+    emergencyMuteButton.setTooltip(juce::String::fromUTF8("Silencia inmediatamente toda la salida de audio (Ctrl+M o F12)."));
     emergencyMuteButton.onClick = [this]
     {
         audioEngine.setEmergencyMute(!audioEngine.isEmergencyMuted());
@@ -101,10 +105,13 @@ MainComponent::MainComponent(const AppPaths& paths,
     addAndMakeVisible(emergencyMuteButton);
 
     audioSettingsButton.setButtonText("Ajustes de audio...");
+    audioSettingsButton.setTitle("Ajustes de audio");
+    audioSettingsButton.setTooltip(juce::String::fromUTF8("Abre el selector de interfaz ASIO/WASAPI, frecuencia de muestreo y búfer."));
     audioSettingsButton.onClick = [this] { openAudioSettingsDialog(); };
     addAndMakeVisible(audioSettingsButton);
 
     resetClipButton.setButtonText("Reiniciar clip");
+    resetClipButton.setTooltip(juce::String::fromUTF8("Reinicia los indicadores de saturación (CLIP) de entrada DI y salida."));
     resetClipButton.onClick = [this] { audioEngine.resetClipIndicators(); };
     addAndMakeVisible(resetClipButton);
 
@@ -322,6 +329,46 @@ MainComponent::MainComponent(const AppPaths& paths,
         autoRestoreLastSceneToggle.setToggleState(enabled, juce::dontSendNotification);
         (void) appSettings.save(settingsData);
     };
+    settingsComponent.onLowPowerVisualModeChanged = [this](bool enabled)
+    {
+        settingsData.lowPowerVisualMode = enabled;
+        (void) appSettings.save(settingsData);
+        applyVisualModeSettings();
+    };
+    settingsComponent.onCompactModeChanged = [this](bool enabled)
+    {
+        settingsData.compactMode = enabled;
+        (void) appSettings.save(settingsData);
+        applyVisualModeSettings();
+    };
+    settingsComponent.onUpdateSettingsChanged = [this](const juce::String& channel,
+                                                       bool checkOnStartup,
+                                                       bool installOnExit,
+                                                       const juce::String& manifestUrl)
+    {
+        settingsData.updateChannel = channel;
+        settingsData.checkUpdatesOnStartup = checkOnStartup;
+        settingsData.installUpdatesOnExit = installOnExit;
+        settingsData.customUpdateManifestUrl = manifestUrl;
+        (void) appSettings.save(settingsData);
+    };
+    settingsComponent.onQueryUpdateActivity = [this]() -> updater::UpdateSafetyGuard::ActivitySnapshot
+    {
+        updater::UpdateSafetyGuard::ActivitySnapshot snap;
+        snap.isRecording = audioEngine.getRecorderTelemetry().recording;
+        const auto loopState = audioEngine.getLooperTelemetry().state;
+        snap.isLooperWriting = (loopState == advanced::LooperState::recording
+                             || loopState == advanced::LooperState::overdubbing);
+        snap.isAudioActiveUnmuted = (latestTelemetry.deviceOpen && !audioEngine.isEmergencyMuted());
+        snap.isSavingScene = awaitingPluginValidation;
+        snap.isExporting = false;
+        return snap;
+    };
+    settingsComponent.onRequestRestartForUpdate = []()
+    {
+        if (auto* app = juce::JUCEApplication::getInstance())
+            app->systemRequestedQuit();
+    };
 
     // Wire MySoundsComponent callbacks
     mySoundsComponent.onLoadSceneRequested = [this](const juce::String& sceneId)
@@ -402,7 +449,7 @@ MainComponent::MainComponent(const AppPaths& paths,
     updateMuteVisualState();
     updateControlStates();
     setSize(1080, 760);
-    startTimerHz(30);
+    applyVisualModeSettings();
 
     // Optional clean-boot last scene restore (blocked automatically in Safe Mode — §9.6, §32.1)
     if (startupDecision.mode == StartupMode::normal
@@ -959,6 +1006,7 @@ void MainComponent::timerCallback()
     }
 
     // Update Dashboard, Practice & Settings tabs with live real data
+    const int activeTab = tabs.getCurrentTabIndex();
     dashboardComponent.updateLiveState(latestTelemetry,
                                        tunerReading,
                                        activeSceneName,
@@ -967,15 +1015,81 @@ void MainComponent::timerCallback()
                                       settingsData.lastUsedSceneId,
                                       activeSceneName,
                                       settingsData.defaultGuitarName);
-    toneLabComponent.updateLiveState(latestTelemetry, tunerReading);
-    studioAndTheoryComponent.updateLiveState(latestTelemetry, tunerReading);
+    if (activeTab == 5 || !settingsData.lowPowerVisualMode)
+        toneLabComponent.updateLiveState(latestTelemetry, tunerReading);
+    if (activeTab == 6 || !settingsData.lowPowerVisualMode)
+        studioAndTheoryComponent.updateLiveState(latestTelemetry, tunerReading);
     settingsComponent.syncFromState(settingsData,
                                     audioEngine.getAvailableInputChannelNames(),
                                     audioEngine.getGuitarInputChannel(),
                                     latestTelemetry);
 
     updateControlStates();
-    repaint();
+}
+
+void MainComponent::applyVisualModeSettings()
+{
+    titleLabel.setVisible(!settingsData.compactMode);
+    versionLabel.setVisible(!settingsData.compactMode);
+    startTimerHz(settingsData.lowPowerVisualMode ? 10 : 30);
+    resized();
+}
+
+bool MainComponent::keyPressed(const juce::KeyPress& key)
+{
+    const auto mods = key.getModifiers();
+
+    // Emergency Mute: Ctrl+M or F12 (works even if a non-text widget has focus)
+    if (key.getKeyCode() == juce::KeyPress::F12Key
+        || (mods.isCommandDown() && !mods.isShiftDown() && (key.getKeyCode() == 'M' || key.getKeyCode() == 'm')))
+    {
+        audioEngine.setEmergencyMute(!audioEngine.isEmergencyMuted());
+        updateMuteVisualState();
+        return true;
+    }
+
+    // Open AmpliTube editor: F2
+    if (key.getKeyCode() == juce::KeyPress::F2Key)
+    {
+        if (audioEngine.isPluginLoaded())
+            handleOpenPluginEditor();
+        return true;
+    }
+
+    // Compact mode: Ctrl+Shift+C
+    if (mods.isCommandDown() && mods.isShiftDown() && (key.getKeyCode() == 'C' || key.getKeyCode() == 'c'))
+    {
+        settingsData.compactMode = !settingsData.compactMode;
+        (void) appSettings.save(settingsData);
+        applyVisualModeSettings();
+        return true;
+    }
+
+    // Low-power visual mode: Ctrl+Shift+L
+    if (mods.isCommandDown() && mods.isShiftDown() && (key.getKeyCode() == 'L' || key.getKeyCode() == 'l'))
+    {
+        settingsData.lowPowerVisualMode = !settingsData.lowPowerVisualMode;
+        (void) appSettings.save(settingsData);
+        applyVisualModeSettings();
+        return true;
+    }
+
+    // Direct tab switching: Ctrl+1..Ctrl+8
+    if (mods.isCommandDown() && !mods.isShiftDown() && !mods.isAltDown())
+    {
+        const int code = key.getKeyCode();
+        if (code >= '1' && code <= '8')
+        {
+            const int tabIdx = code - '1';
+            if (tabIdx < tabs.getNumTabs())
+            {
+                tabs.setCurrentTabIndex(tabIdx);
+                return true;
+            }
+        }
+    }
+
+    return false;
 }
 
 void MainComponent::paint(juce::Graphics& g)
@@ -1054,13 +1168,15 @@ void MainComponent::layoutRigTab()
 
 void MainComponent::resized()
 {
-    auto bounds = getLocalBounds().reduced(16);
+    auto bounds = getLocalBounds().reduced(settingsData.compactMode ? 8 : 16);
 
-    auto header = bounds.removeFromTop(30);
-    versionLabel.setBounds(header.removeFromRight(250));
-    titleLabel.setBounds(header);
-
-    bounds.removeFromTop(8);
+    if (!settingsData.compactMode)
+    {
+        auto header = bounds.removeFromTop(30);
+        versionLabel.setBounds(header.removeFromRight(250));
+        titleLabel.setBounds(header);
+        bounds.removeFromTop(8);
+    }
 
     if (safeModeBannerVisible)
     {

@@ -107,6 +107,8 @@ add_library(omnitube_core STATIC
     src/advanced/MusicTheoryEngine.cpp
     src/advanced/PracticeMetricsAnalyzer.h
     src/advanced/PracticeMetricsAnalyzer.cpp
+    src/updater/UpdateManager.h
+    src/updater/UpdateManager.cpp
     src/audio/AudioEngine.h
     src/audio/AudioEngine.cpp
     third_party/pitch-detector-tuner/PitchDetector.h
@@ -162,7 +164,7 @@ target_link_libraries(omnitube_core
 )
 
 if(WIN32)
-    target_link_libraries(omnitube_core PUBLIC Shell32 Ole32)
+    target_link_libraries(omnitube_core PUBLIC Shell32 Ole32 Bcrypt Advapi32)
 endif()
 
 # ---------------------------------------------------------------------------

@@ -54,6 +54,7 @@ juce::File AppPaths::getLogsDir() const { return userDataRoot.getChildFile("logs
 juce::File AppPaths::getBackupsDir() const { return userDataRoot.getChildFile("backups"); }
 juce::File AppPaths::getPracticeDir() const { return userDataRoot.getChildFile("practice"); }
 juce::File AppPaths::getRecordingsDir() const { return userDataRoot.getChildFile("recordings"); }
+juce::File AppPaths::getUpdatesDir() const { return userDataRoot.getChildFile("updates"); }
 
 bool AppPaths::ensureUserDirectoriesExist() const
 {
@@ -65,7 +66,8 @@ bool AppPaths::ensureUserDirectoriesExist() const
         getLogsDir(),
         getBackupsDir(),
         getPracticeDir(),
-        getRecordingsDir()
+        getRecordingsDir(),
+        getUpdatesDir()
     };
 
     for (const auto& dir : dirs)

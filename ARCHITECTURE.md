@@ -77,7 +77,9 @@ El alojamiento de plugins VST3 dentro del proceso principal implica que un fallo
 4. **Puerta de validación**: un candidato solo se promueve a `last_known_good` tras `prepareToPlay`, al menos un bloque procesado con muestras finitas y confirmación de estabilidad fuera del callback.
 5. **Modo seguro al arrancar**: si al iniciar existe `pending_attempt.json`, falla la integridad SHA-256 o permanece el centinela de cierre abrupto (`session_active.lock`), la aplicación arranca en **Modo Seguro** sin cargar plugins y con salida silenciada, evitando bucles de reinicio y ofreciendo recuperar la copia validada anterior, continuar limpio o reintentar una vez.
 
-## 5. Persistencia y protección de datos personales
+## 5. Persistencia, actualizaciones seguras y protección de datos personales
 
-- **Datos propios de OmniTube 5**: `%LOCALAPPDATA%\OmniTube5\` (`config/`, `scenes/`, `journal/`, `logs/`, `backups/`), estrictamente fuera del directorio de instalación y fuera del repositorio Git.
+- **Datos propios de OmniTube 5**: `%LOCALAPPDATA%\OmniTube5\` (`config/`, `scenes/`, `journal/`, `logs/`, `backups/`, `practice/`, `recordings/`, `updates/`), estrictamente fuera del directorio de instalación y fuera del repositorio Git.
+- **Migraciones versionadas**: `AppSettings` v2 migra automáticamente configuraciones `schemaVersion = 1` preservando todos los campos previos y creando una copia de respaldo `settings.schema1.bak.json`.
+- **Actualizador nativo (`src/updater/UpdateManager.h/.cpp`)**: verificación criptográfica **ECDSA P-256** + **SHA-256** por Windows CNG (`bcrypt.dll`), credenciales opcionales de solo lectura en Windows Credential Manager (`wincred.h`), protección de audio (`UpdateSafetyGuard`), instalación por usuario con respaldo automático `rollback/<versión>/` (`scripts/install.ps1` / `scripts/uninstall.ps1`) y CI/CD en `.github/workflows/ci.yml` + `release.yml` con SHAs fijados.
 - **Presets originales de AmpliTube 5**: tratados en modo **solo lectura** por defecto. Ningún módulo escribe, renombra, mueve ni elimina archivos en `Documents\IK Multimedia\AmpliTube 5\Presets`.

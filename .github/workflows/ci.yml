@@ -1,0 +1,86 @@
+name: OmniTube 5 CI (Windows x64)
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test-win64:
+    name: Build, Test & Package (Windows x64 WASAPI)
+    runs-on: windows-2022
+    timeout-minutes: 45
+
+    env:
+      OMNITUBE_JUCE_SHA: 654bdbc7a9db0dae90849b44abe91f339e9f0768
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
+
+      - name: Verify repository hygiene (no references/ tracked)
+        shell: pwsh
+        run: |
+          $tracked = git ls-files -- references/ build/ dist/
+          if ($tracked) {
+            Write-Error "Forbidden directories tracked in Git: $tracked"
+            exit 1
+          }
+          Write-Host "[OK] Repository hygiene verified."
+
+      - name: Cache pinned JUCE 9.0.6 source
+        id: cache-juce
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}\omnitube-juce
+          key: juce-${{ env.OMNITUBE_JUCE_SHA }}
+
+      - name: Fetch pinned JUCE 9.0.6 if cache miss
+        if: steps.cache-juce.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          $juceDir = Join-Path $env:RUNNER_TEMP "omnitube-juce"
+          if (Test-Path $juceDir) { Remove-Item -Recurse -Force $juceDir }
+          git init $juceDir
+          git -C $juceDir remote add origin https://github.com/juce-framework/JUCE.git
+          git -C $juceDir fetch --depth 1 origin $env:OMNITUBE_JUCE_SHA
+          git -C $juceDir checkout --detach FETCH_HEAD
+
+      - name: Build OmniTube 5 (Release x64 WASAPI)
+        shell: powershell
+        run: |
+          $juceDir = Join-Path $env:RUNNER_TEMP "omnitube-juce"
+          powershell -ExecutionPolicy Bypass -File .\scripts\build.ps1 -Config Release -JuceDir $juceDir
+
+      - name: Run automated deterministic test suite (CTest)
+        shell: powershell
+        run: |
+          powershell -ExecutionPolicy Bypass -File .\scripts\test.ps1 -Config Release
+
+      - name: Package portable, installer bundle, manifest and SHA-256 sums
+        shell: powershell
+        run: |
+          powershell -ExecutionPolicy Bypass -File .\scripts\package.ps1 -Config Release -Channel development
+
+      - name: Upload CI artifacts (7-day retention)
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: OmniTube5-win64-ci-artifacts
+          retention-days: 7
+          path: |
+            dist/development/OmniTube5-*-win-x64-portable.zip
+            dist/development/OmniTube5-*-win-x64-installer.zip
+            dist/development/update-manifest.json
+            dist/development/SHA256SUMS.txt
+            dist/development/RELEASE_NOTES.md

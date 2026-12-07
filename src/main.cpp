@@ -6,9 +6,20 @@
 #include "core/RecoveryJournal.h"
 #include "scenes/SceneManager.h"
 #include "ui/MainWindow.h"
+#include "updater/UpdateManager.h"
 
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <memory>
+
+#if JUCE_WINDOWS
+ #ifndef WIN32_LEAN_AND_MEAN
+  #define WIN32_LEAN_AND_MEAN
+ #endif
+ #ifndef NOMINMAX
+  #define NOMINMAX
+ #endif
+ #include <windows.h>
+#endif
 
 namespace omnitube
 {
@@ -67,6 +78,42 @@ public:
         {
             (void) recoveryJournal->endSessionCleanly();
             recoveryJournal.reset();
+        }
+
+        // Safe install-on-exit handoff ONLY AFTER audio device & VST3 plugin are cleanly released (§27.8)
+        if (appPaths != nullptr && appSettings != nullptr)
+        {
+            const auto settings = appSettings->load();
+            updater::UpdateManager updater(*appPaths);
+            updater::UpdateManifest pendingManifest;
+            juce::File stagedZip;
+            if (settings.installUpdatesOnExit && updater.hasPendingStagedUpdate(&pendingManifest, &stagedZip))
+            {
+                const auto installDir = juce::File::getSpecialLocation(juce::File::currentExecutableFile).getParentDirectory();
+                const auto installScript = installDir.getChildFile("install.ps1");
+                if (installScript.existsAsFile())
+                {
+                    (void) updater.clearPendingStagedUpdate();
+                    juce::StringArray cmd;
+                    cmd.add("powershell.exe");
+                    cmd.add("-ExecutionPolicy");
+                    cmd.add("Bypass");
+                    cmd.add("-WindowStyle");
+                    cmd.add("Hidden");
+                    cmd.add("-File");
+                    cmd.add(installScript.getFullPathName());
+                    cmd.add("-PackageZip");
+                    cmd.add(stagedZip.getFullPathName());
+                    cmd.add("-InstallDir");
+                    cmd.add(installDir.getFullPathName());
+#if JUCE_WINDOWS
+                    cmd.add("-WaitPid");
+                    cmd.add(juce::String(static_cast<int>(GetCurrentProcessId())));
+#endif
+                    juce::ChildProcess handoff;
+                    (void) handoff.start(cmd);
+                }
+            }
         }
 
         sceneManager.reset();

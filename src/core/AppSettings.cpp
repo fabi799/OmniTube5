@@ -3,6 +3,17 @@
 
 namespace omnitube
 {
+namespace
+{
+juce::String normalizeUpdateChannel(const juce::String& raw)
+{
+    const auto lower = raw.trim().toLowerCase();
+    if (lower == "beta" || lower == "development" || lower == "stable")
+        return lower;
+    return "stable";
+}
+} // namespace
+
 AppSettings::AppSettings(const AppPaths& paths)
     : appPaths(paths)
 {
@@ -20,8 +31,9 @@ AppSettingsData AppSettings::load() const
     if (!file.existsAsFile())
         return data;
 
+    const auto rawText = file.loadFileAsString();
     juce::var parsed;
-    if (juce::JSON::parse(file.loadFileAsString(), parsed).failed() || !parsed.isObject())
+    if (juce::JSON::parse(rawText, parsed).failed() || !parsed.isObject())
         return data;
 
     auto* obj = parsed.getDynamicObject();
@@ -29,10 +41,18 @@ AppSettingsData AppSettings::load() const
         return data;
 
     const int schema = static_cast<int>(obj->getProperty("schemaVersion"));
-    if (schema != 1)
+    if (schema != 1 && schema != 2)
         return data;
 
-    data.schemaVersion = schema;
+    // One-time pre-migration backup when upgrading schema v1 -> v2 (§27.9, §27.10)
+    if (schema == 1)
+    {
+        const auto backupFile = appPaths.getConfigDir().getChildFile("settings.schema1.bak.json");
+        if (!backupFile.existsAsFile())
+            (void) RecoveryJournal::writeAtomicTextFile(backupFile, rawText);
+    }
+
+    data.schemaVersion = 2;
     data.customStandaloneDir = obj->getProperty("customStandaloneDir").toString();
     data.customVst3Dir = obj->getProperty("customVst3Dir").toString();
     data.customPresetsDir = obj->getProperty("customPresetsDir").toString();
@@ -45,6 +65,22 @@ AppSettingsData AppSettings::load() const
     if (guitar.isNotEmpty())
         data.defaultGuitarName = guitar;
 
+    if (schema == 2)
+    {
+        if (obj->hasProperty("lowPowerVisualMode"))
+            data.lowPowerVisualMode = static_cast<bool>(obj->getProperty("lowPowerVisualMode"));
+        if (obj->hasProperty("compactMode"))
+            data.compactMode = static_cast<bool>(obj->getProperty("compactMode"));
+        if (obj->hasProperty("updateChannel"))
+            data.updateChannel = normalizeUpdateChannel(obj->getProperty("updateChannel").toString());
+        if (obj->hasProperty("checkUpdatesOnStartup"))
+            data.checkUpdatesOnStartup = static_cast<bool>(obj->getProperty("checkUpdatesOnStartup"));
+        if (obj->hasProperty("installUpdatesOnExit"))
+            data.installUpdatesOnExit = static_cast<bool>(obj->getProperty("installUpdatesOnExit"));
+        if (obj->hasProperty("customUpdateManifestUrl"))
+            data.customUpdateManifestUrl = obj->getProperty("customUpdateManifestUrl").toString().trim();
+    }
+
     return data;
 }
 
@@ -54,7 +90,7 @@ bool AppSettings::save(const AppSettingsData& data) const
         return false;
 
     auto obj = std::make_unique<juce::DynamicObject>();
-    obj->setProperty("schemaVersion", 1);
+    obj->setProperty("schemaVersion", 2);
     obj->setProperty("customStandaloneDir", data.customStandaloneDir);
     obj->setProperty("customVst3Dir", data.customVst3Dir);
     obj->setProperty("customPresetsDir", data.customPresetsDir);
@@ -62,6 +98,12 @@ bool AppSettings::save(const AppSettingsData& data) const
     obj->setProperty("autoLoadLastSceneOnStartup", data.autoLoadLastSceneOnStartup);
     obj->setProperty("guitarInputChannelIndex", std::max(0, data.guitarInputChannelIndex));
     obj->setProperty("defaultGuitarName", data.defaultGuitarName);
+    obj->setProperty("lowPowerVisualMode", data.lowPowerVisualMode);
+    obj->setProperty("compactMode", data.compactMode);
+    obj->setProperty("updateChannel", normalizeUpdateChannel(data.updateChannel));
+    obj->setProperty("checkUpdatesOnStartup", data.checkUpdatesOnStartup);
+    obj->setProperty("installUpdatesOnExit", data.installUpdatesOnExit);
+    obj->setProperty("customUpdateManifestUrl", data.customUpdateManifestUrl.trim());
 
     return RecoveryJournal::writeAtomicTextFile(getSettingsFile(), juce::JSON::toString(juce::var(obj.release()), false));
 }

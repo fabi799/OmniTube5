@@ -2,7 +2,11 @@
 
 Aplicación nativa de escritorio para Windows 11 x64 que centraliza la conexión de guitarra eléctrica, el motor de amplificación **AmpliTube 5** (instalación legítima del usuario), la recuperación segura de presets/escenas y herramientas de afinación, práctica y análisis.
 
-> **Estado actual (`0.1.0-dev`):** Fase 0 completada a nivel documental y de infraestructura C++20/JUCE 9.0.6/CMake. La compilación local y la PoC VST3 están pendientes de instalar el toolchain C++ (MSVC Build Tools + Windows SDK + CMake).
+> **Estado actual (`0.1.0-dev`):** Fases 0 a 9 implementadas con compilación verificada en Windows 11 x64 (Debug WASAPI y Release ASIO), **54/54 suites automatizadas PASS** (incluyendo pruebas de actualización ECDSA P-256/SHA-256 y soak de 10 000 bloques RT), sonda VST3 real contra `AmpliTube 5.vst3` v5.10.9, paquete portable + instalador por usuario y CI GitHub Actions con SHAs fijados. Pendiente únicamente la verificación física local con Behringer UMC204HD + guitarra real + aprobación explícita para publicar la primera Release estable.
+
+## Manual de usuario
+
+- Consulta [docs/MANUAL_USUARIO.md](docs/MANUAL_USUARIO.md) para la guía completa en español (instalación, aislamiento guitarra/micrófono en UMC204HD, AmpliTube 5 VST3 y escenas, OmniTune, Práctica, Tone Lab, Looper/Reamping/MIDI/Mástil, actualizaciones y atajos de teclado).
 
 ## Requisitos previos para compilar (Windows x64)
 
@@ -32,8 +36,11 @@ powershell -ExecutionPolicy Bypass -File .\scripts\build.ps1 -Config Release -En
 # Ejecutar pruebas automatizadas (CTest + OmniTube5Tests)
 powershell -ExecutionPolicy Bypass -File .\scripts\test.ps1 -Config Debug
 
-# Empaquetar versión portable ZIP + SHA256SUMS.txt
+# Empaquetar versión portable ZIP, paquete instalador, update-manifest.json y SHA256SUMS.txt
 powershell -ExecutionPolicy Bypass -File .\scripts\package.ps1 -Config Release
+
+# Instalar por usuario en %LOCALAPPDATA%\Programs\OmniTube5 (preserva datos de usuario)
+powershell -ExecutionPolicy Bypass -File .\scripts\install.ps1 -PackageZip .\dist\development\OmniTube5-0.1.0-dev-win-x64-portable.zip
 ```
 
 Las compilaciones de desarrollo se guardan en `dist/development/<Config>/`. La carpeta `dist/stable/` no se sobrescribe automáticamente salvo que se promueva explícitamente tras verificación.

@@ -1,0 +1,120 @@
+name: OmniTube 5 Draft Release (Manual Approval)
+
+on:
+  workflow_dispatch:
+    inputs:
+      channel:
+        description: "Release channel (stable / beta / development)"
+        required: true
+        default: "development"
+        type: choice
+        options:
+          - stable
+          - beta
+          - development
+      confirm_draft_release:
+        description: "Explicit confirmation to create a DRAFT GitHub Release after all tests pass"
+        required: true
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-and-verify:
+    name: Build, Verify & Package
+    runs-on: windows-2022
+    timeout-minutes: 45
+    outputs:
+      version: ${{ steps.read-version.outputs.version }}
+
+    env:
+      OMNITUBE_JUCE_SHA: 654bdbc7a9db0dae90849b44abe91f339e9f0768
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
+
+      - name: Read VERSION
+        id: read-version
+        shell: pwsh
+        run: |
+          $v = (Get-Content -Raw VERSION).Trim()
+          "version=$v" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+      - name: Cache pinned JUCE 9.0.6 source
+        id: cache-juce
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}\omnitube-juce
+          key: juce-${{ env.OMNITUBE_JUCE_SHA }}
+
+      - name: Fetch pinned JUCE 9.0.6 if cache miss
+        if: steps.cache-juce.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          $juceDir = Join-Path $env:RUNNER_TEMP "omnitube-juce"
+          if (Test-Path $juceDir) { Remove-Item -Recurse -Force $juceDir }
+          git init $juceDir
+          git -C $juceDir remote add origin https://github.com/juce-framework/JUCE.git
+          git -C $juceDir fetch --depth 1 origin $env:OMNITUBE_JUCE_SHA
+          git -C $juceDir checkout --detach FETCH_HEAD
+
+      - name: Build Release x64 (WASAPI)
+        shell: powershell
+        run: |
+          $juceDir = Join-Path $env:RUNNER_TEMP "omnitube-juce"
+          powershell -ExecutionPolicy Bypass -File .\scripts\build.ps1 -Config Release -JuceDir $juceDir
+
+      - name: Run mandatory automated tests
+        shell: powershell
+        run: |
+          powershell -ExecutionPolicy Bypass -File .\scripts\test.ps1 -Config Release
+
+      - name: Package release deliverables
+        shell: powershell
+        run: |
+          powershell -ExecutionPolicy Bypass -File .\scripts\package.ps1 -Config Release -Channel ${{ inputs.channel }}
+
+      - name: Upload verified release bundle
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: OmniTube5-release-bundle
+          retention-days: 7
+          path: |
+            dist/${{ inputs.channel }}/OmniTube5-*-win-x64-portable.zip
+            dist/${{ inputs.channel }}/OmniTube5-*-win-x64-installer.zip
+            dist/${{ inputs.channel }}/update-manifest.json
+            dist/${{ inputs.channel }}/SHA256SUMS.txt
+            dist/${{ inputs.channel }}/RELEASE_NOTES.md
+
+  create-draft-release:
+    name: Create Draft GitHub Release
+    needs: build-and-verify
+    if: ${{ inputs.confirm_draft_release == true }}
+    runs-on: windows-2022
+    timeout-minutes: 15
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Create Draft Release (requires human review before publishing)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: pwsh
+        run: |
+          $ver = "${{ needs.build-and-verify.outputs.version }}"
+          $tag = "v$ver"
+          $prereleaseFlag = if ("${{ inputs.channel }}" -ne "stable") { "--prerelease" } else { "" }
+          Write-Host "Prepared draft release metadata for $tag (channel=${{ inputs.channel }}). Publish only after local physical hardware verification."
+          gh release create $tag --draft --title "OmniTube 5 $tag (${{ inputs.channel }})" --notes-file CHANGELOG.md $prereleaseFlag
