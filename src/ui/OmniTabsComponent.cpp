@@ -726,6 +726,7 @@ OmniTabsComponent::~OmniTabsComponent()
     cancelBulkImportIfRunning();
     if (transport.getSnapshot().mode == omnitabs::SyncClockMode::localAudioNative)
         audioEngine.getBackingTrackPlayer().setPlaying(false);
+    webView.reset();
 }
 
 void OmniTabsComponent::onModuleActivated(bool headlessCaptureMode)
@@ -737,7 +738,10 @@ void OmniTabsComponent::onModuleActivated(bool headlessCaptureMode)
     refreshSceneAssociations();
     if (!headlessCaptureMode)
         ensureWebViewCreated();
-    startTimerHz(20);
+    // Performance optimization (v0.5.0): only run 20 Hz timer when syncing local audio playback
+    const auto snap = transport.getSnapshot();
+    if (snap.mode == omnitabs::SyncClockMode::localAudioNative && snap.state == omnitabs::TransportState::playing)
+        startTimerHz(20);
 }
 
 void OmniTabsComponent::onModuleDeactivated()
@@ -1049,6 +1053,12 @@ void OmniTabsComponent::timerCallback()
 {
     if (!moduleActive)
         return;
+
+    if (auto* topWin = dynamic_cast<juce::DocumentWindow*>(getTopLevelComponent()))
+    {
+        if (topWin->isMinimised())
+            return;
+    }
 
     const auto snap = transport.getSnapshot();
     if (snap.mode == omnitabs::SyncClockMode::localAudioNative)
@@ -1434,6 +1444,11 @@ void OmniTabsComponent::startBackgroundBulkImport(
         return;
     }
 
+    // Bug fix (v0.5.0): join any previously completed std::thread before reassigning to prevent std::terminate()
+    if (bulkThread != nullptr && bulkThread->joinable())
+        bulkThread->join();
+    bulkThread.reset();
+
     bulkCancelFlag.store(false, std::memory_order_relaxed);
     bulkRunning.store(true, std::memory_order_relaxed);
     updateStatus("Importando " + label + " en segundo plano...");
@@ -1713,6 +1728,11 @@ void OmniTabsComponent::runAssistedLocalAlignment()
         return;
     }
 
+    // Bug fix (v0.5.0): join any previously completed std::thread before reassigning to prevent std::terminate()
+    if (alignThread != nullptr && alignThread->joinable())
+        alignThread->join();
+    alignThread.reset();
+
     if (!currentSong.has_value() || currentSong->linkedLocalAudioPath.isEmpty())
     {
         updateStatus(juce::String::fromUTF8("Carga primero una canción y un archivo de audio local para alinear."));
@@ -1801,11 +1821,14 @@ void OmniTabsComponent::togglePlayPause()
         audioEngine.getBackingTrackPlayer().setPlaying(nextPlay);
         transport.setState(nextPlay ? omnitabs::TransportState::playing : omnitabs::TransportState::paused);
         playPauseButton.setButtonText(nextPlay ? "Pausa" : "Play");
+        if (nextPlay) startTimerHz(20);
+        else stopTimer();
     }
 }
 
 void OmniTabsComponent::stopPlayback()
 {
+    stopTimer();
     audioEngine.getBackingTrackPlayer().setPlaying(false);
     audioEngine.getBackingTrackPlayer().seekSeconds(0.0);
     evalJs("window.OmniTabsBridge && window.OmniTabsBridge.stop();");

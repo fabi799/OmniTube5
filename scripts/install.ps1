@@ -165,7 +165,7 @@ finally {
     if ($tempExtract -and (Test-Path -LiteralPath $tempExtract)) { Remove-Item -LiteralPath $tempExtract -Recurse -Force }
 }
 
-$installedVersion = "0.1.0-dev"
+$installedVersion = "0.5.0"
 $verFile = Join-Path $InstallDir "VERSION"
 if (Test-Path $verFile) {
     $installedVersion = (Get-Content -Raw $verFile).Trim()

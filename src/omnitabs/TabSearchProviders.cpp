@@ -286,7 +286,7 @@ std::vector<MusicBrainzRecording> TabSearchProviders::searchMusicBrainz(
 
     juce::URL url(urlStr);
     auto options = juce::URL::InputStreamOptions(juce::URL::ParameterHandling::inAddress)
-                       .withExtraHeaders("User-Agent: OmniTube5/0.1.0 (https://github.com/fabi799/OmniTube5)\r\n")
+                       .withExtraHeaders("User-Agent: OmniTube5/0.5.0 (https://github.com/fabi799/OmniTube5)\r\n")
                        .withConnectionTimeoutMs(6000)
                        .withNumRedirectsToFollow(2);
 

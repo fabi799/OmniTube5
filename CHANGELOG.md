@@ -2,6 +2,15 @@
 
 Todos los cambios relevantes del proyecto se registran aquí siguiendo [Semantic Versioning](https://semver.org/).
 
+## [0.5.0] — 2026-12-07 (Punto de recuperación consolidado)
+
+### Corregido y optimizado (Miniauditoría v0.5.0)
+- **Concurrencia (`src/ui/OmniTabsComponent.cpp`)**: corregido posible `std::terminate()` al relanzar importaciones masivas o alineaciones DTW uniendo explícitamente (`join()`) el `std::thread` previo antes de reasignar.
+- **Optimización UI (`src/ui/OmniTabsComponent.cpp`)**: eliminado el temporizador innecesario a 20 Hz cuando OmniTabs no está reproduciendo audio local; se detiene en pausa/stop/desactivación y se salta minimizado.
+- **Cierre limpio WebView2**: liberación explícita `webView.reset()` en `~OmniTabsComponent()`.
+- **Copia de seguridad local (`scripts/backup-userdata.ps1`)**: respaldo/restauración con manifiesto de esquemas v0.5.0 (`AppSettings v2`, `SongLibrary v2`, `SyncMap v1`, `TrackMixerModel v1`, `SoundFontManager v1`) protegiendo `%LOCALAPPDATA%\OmniTube5\`.
+- **Auditoría y recuperación**: añadidos `BASELINE_V0.5.0.md`, `MINI_AUDIT_V0.5.0.md`, `RECOVERY_V0.5.0.md`, `OmniTuneV050AuditTests` y `StabilityAndRecoveryV050Tests` (**66/66 suites PASS en Release `2.52 s`**), versión fijada en `0.5.0`, etiqueta anotada `v0.5.0`, rama `release/0.5` y Release GitHub.
+
 ## [Unreleased] — 0.1.0-dev (2026-12-06)
 
 ### Añadido

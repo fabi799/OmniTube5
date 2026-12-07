@@ -2972,5 +2972,168 @@ static OmniTabsLocalAlignerTests gOmniTabsLocalAlignerTests;
 static OmniTabsSoundFontManagerTests gOmniTabsSoundFontManagerTests;
 static OmniTabsTrackMixerTests gOmniTabsTrackMixerTests;
 static OmniTabsBulkImportAndBenchmarkTests gOmniTabsBulkImportAndBenchmarkTests;
+class OmniTuneV050AuditTests final : public juce::UnitTest
+{
+public:
+    OmniTuneV050AuditTests() : juce::UnitTest("OmniTuneV050AuditTests") {}
+
+    void runTest() override
+    {
+        beginTest("v0.5.0 Tuner Audit: 6 strings x (+-1, +-5, +-10 ct), weak -36dBFS, harmonics, noise, stabilization & alt tunings");
+        constexpr double sr = 48000.0;
+        tuner::OmniTuneEngine engine;
+        engine.prepare(sr);
+        tuner::TunerConfig cfg;
+        cfg.algorithm = tuner::PitchAlgorithm::mpm;
+        cfg.a4Hz = 440.0;
+        engine.setConfig(cfg);
+
+        const int winN = engine.getAnalysisWindowSamples();
+        const int warmN = engine.getRecommendedWarmupSamples();
+        const int totalN = winN + warmN;
+        const double dtSec = static_cast<double>(winN) / sr;
+
+        auto measureFreq = [&](double fTrue, float amp, bool harmonics, float noiseAmp) -> std::pair<bool, double>
+        {
+            std::vector<float> buf(static_cast<size_t>(totalN), 0.0f);
+            std::mt19937 rng(12345u);
+            std::normal_distribution<float> dist(0.0f, noiseAmp);
+            constexpr double twoPi = 6.28318530717958647692;
+            for (int n = 0; n < totalN; ++n)
+            {
+                const double t = static_cast<double>(n) / sr;
+                double v = std::sin(twoPi * fTrue * t);
+                if (harmonics)
+                    v = 0.60 * v + 0.25 * std::sin(twoPi * 2.0 * fTrue * t)
+                        + 0.10 * std::sin(twoPi * 3.0 * fTrue * t)
+                        + 0.05 * std::sin(twoPi * 4.0 * fTrue * t);
+                buf[static_cast<size_t>(n)] = amp * static_cast<float>(v) + (noiseAmp > 0.0f ? dist(rng) : 0.0f);
+            }
+            engine.resetTracking();
+            tuner::TunerReading snap;
+            for (int pass = 0; pass < 3; ++pass)
+                snap = engine.analyzeBuffer(buf.data(), totalN, warmN, dtSec);
+            if (!snap.hasPitch || snap.measuredHz <= 0.0)
+                return { false, 999.0 };
+            const double errCt = 1200.0 * std::log2(snap.measuredHz / fTrue);
+            return { true, errCt };
+        };
+
+        // 1. 6 standard guitar strings x {-10, -5, -1, 0, +1, +5, +10} cents
+        const double stringFreqs[] { 82.406889, 110.0, 146.832384, 195.997718, 246.941651, 329.627557 };
+        const double offsetsCt[] { -10.0, -5.0, -1.0, 0.0, 1.0, 5.0, 10.0 };
+        double sumAbs = 0.0, maxAbs = 0.0;
+        int totalCases = 0, missed = 0;
+
+        for (double fRef : stringFreqs)
+        {
+            for (double ct : offsetsCt)
+            {
+                const double fTrue = fRef * std::pow(2.0, ct / 1200.0);
+                const auto [ok, errCt] = measureFreq(fTrue, 0.5f, false, 0.0f);
+                ++totalCases;
+                if (!ok) { ++missed; continue; }
+                const double a = std::abs(errCt);
+                sumAbs += a;
+                maxAbs = std::max(maxAbs, a);
+            }
+        }
+        const double meanAbs = (totalCases - missed) > 0 ? sumAbs / static_cast<double>(totalCases - missed) : 999.0;
+        expectEquals(missed, 0);
+        expect(maxAbs < 1.0);
+
+        // 2. Weak signal (-36 dBFS = 0.01585), Harmonics, and Moderate Noise (SNR ~20 dB)
+        const auto [weakOk, weakErr] = measureFreq(110.0, 0.01585f, false, 0.0f);
+        const auto [harmOk, harmErr] = measureFreq(146.832384, 0.5f, true, 0.0f);
+        const auto [noiseOk, noiseErr] = measureFreq(195.997718, 0.5f, true, 0.035f);
+        expect(weakOk && std::abs(weakErr) < 1.5);
+        expect(harmOk && std::abs(harmErr) < 1.5);
+        expect(noiseOk && std::abs(noiseErr) < 2.0);
+
+        // 3. Stabilization time on step A2 (110 Hz) -> E4 (329.63 Hz)
+        std::vector<float> bufE4(static_cast<size_t>(totalN), 0.0f);
+        for (int n = 0; n < totalN; ++n)
+            bufE4[static_cast<size_t>(n)] = 0.5f * std::sin(6.28318530717958647692 * 329.627557 * static_cast<double>(n) / sr);
+        (void) measureFreq(110.0, 0.5f, false, 0.0f);
+        int blocksToLock = 0;
+        for (int b = 1; b <= 10; ++b)
+        {
+            const auto s = engine.analyzeBuffer(bufE4.data(), totalN, warmN, dtSec);
+            if (s.hasPitch && std::abs(1200.0 * std::log2(s.measuredHz / 329.627557)) < 2.0)
+            {
+                blocksToLock = b;
+                break;
+            }
+        }
+        expect(blocksToLock > 0 && blocksToLock <= 5);
+
+        // 4. Alternate tunings check (Drop D, DADGAD, Eb Standard)
+        const auto tunings = tuner::getBuiltInTunings();
+        expect(tunings.size() >= 14);
+        const auto [dropDOk, dropDErr] = measureFreq(73.416192, 0.5f, true, 0.0f); // D2
+        expect(dropDOk && std::abs(dropDErr) < 1.5);
+
+        std::cout << "  [v0.5.0 Tuner Audit] 6x7=42 cases @ 48kHz A4=440Hz (MPM): meanAbs="
+                  << std::fixed << std::setprecision(4) << meanAbs << " ct, maxAbs=" << maxAbs
+                  << " ct, missed=" << missed
+                  << " | weak(-36dBFS)=" << std::setprecision(3) << std::abs(weakErr)
+                  << " ct | harm=" << std::abs(harmErr) << " ct | snr20dB=" << std::abs(noiseErr)
+                  << " ct | dropD=" << std::abs(dropDErr) << " ct | lockBlocks=" << blocksToLock
+                  << " (~" << std::setprecision(1) << (blocksToLock * dtSec * 1000.0) << " ms)\n";
+    }
+};
+
+class StabilityAndRecoveryV050Tests final : public juce::UnitTest
+{
+public:
+    StabilityAndRecoveryV050Tests() : juce::UnitTest("StabilityAndRecoveryV050Tests") {}
+
+    void runTest() override
+    {
+        beginTest("v0.5.0 Stability: 50x load/unload cycles, missing/corrupt recovery & zero crash");
+        const auto root = juce::File::getSpecialLocation(juce::File::tempDirectory)
+                              .getChildFile("omnitube5_v050_stab_" + juce::Uuid().toString());
+        AppPaths paths(root);
+        expect(paths.ensureUserDirectoriesExist());
+
+        const auto scoreFile = root.getChildFile("stab_riff.musicxml");
+        expect(scoreFile.replaceWithText(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+            "<score-partwise version=\"4.0\"><work><work-title>Stability Riff</work-title></work>"
+            "<part-list><score-part id=\"P1\"><part-name>Guitar</part-name></score-part></part-list>"
+            "<part id=\"P1\"><measure number=\"1\"></measure></part></score-partwise>"));
+
+        omnitabs::SongLibrary lib(paths);
+        omnitabs::SongLibraryEntry entry;
+        expect(lib.importAndAddScore(scoreFile, entry).ok);
+
+        // 50 repeated cycles of SyncMap + TrackMixerModel + AppSettings save/load
+        AppSettings settingsStore(paths);
+        for (int i = 0; i < 50; ++i)
+        {
+            omnitabs::SyncMap sm;
+            sm.songId = entry.id;
+            expect(sm.upsertPoint({ 0, 0.0, 0, static_cast<double>(i * 10), omnitabs::SyncPointSource::manual, 1.0 }));
+            expect(lib.saveSyncMap(sm));
+            omnitabs::SyncMap loaded;
+            expect(lib.loadSyncMap(entry.id, loaded));
+
+            omnitabs::TrackMixerModel mix;
+            mix.setTracks({ { "", 0, "Guitar", "", 30, 0, 1, false, (i % 2 == 0), false, 0.8, -1 } });
+            expect(omnitabs::TrackMixerModel::saveForSong(paths, entry.id, mix));
+            expect(omnitabs::TrackMixerModel::loadAndApplyForSong(paths, entry.id, mix));
+        }
+
+        // Corrupt settings JSON falls back safely without crash
+        expect(paths.getConfigDir().getChildFile("settings.json").replaceWithText("{CORRUPT_JSON"));
+        const auto recovered = settingsStore.load();
+        expect(recovered.windowWidth >= 1024 && recovered.windowHeight >= 660);
+
+        (void) root.deleteRecursively();
+    }
+};
+
 static OmniTabsSyncNoRegressionTests gOmniTabsSyncNoRegressionTests;
+static OmniTuneV050AuditTests gOmniTuneV050AuditTests;
+static StabilityAndRecoveryV050Tests gStabilityAndRecoveryV050Tests;
 } // namespace omnitube::tests

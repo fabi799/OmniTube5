@@ -121,6 +121,13 @@ Registro de decisiones arquitectónicas (ADR). Estado actual: **ADR-0001 ACCEPTE
   - Conservar sin cambios la sincronización (`SyncMap`, `TransportCoordinator`, `BackingTrackPlayer` post-VST3 y YouTube IFrame) y el canal de guitarra real (AmpliTube 5 VST3).
   - Documentar **Demucs/UVR5** (separación de stems por IA) como tarea P3 opcional futura en proceso externo por requerir Python + PyTorch + pesos multi-GB, sin añadir dependencias pesadas al núcleo C++.
 
+## ADR-0006 — Consolidación y publicación del punto de recuperación `v0.5.0`
+
+- **Estado**: **ACCEPTED** (2026-12-07).
+- **Tarea**: `REL-050` (`RELEASE_V0.5.0_SPEC.md`).
+- **Decisión**: Consolidar el estado actual como versión **`0.5.0`** con etiqueta anotada `v0.5.0`, rama de mantenimiento `release/0.5`, informes `BASELINE_V0.5.0.md` / `MINI_AUDIT_V0.5.0.md` / `RECOVERY_V0.5.0.md`, utilidad `scripts/backup-userdata.ps1` y GitHub Release en el repositorio privado `fabi799/OmniTube5` marcada como **pre-release (`--prerelease`)** para reflejar honestamente que las pruebas físicas de hardware (`Behringer UMC204HD` + `Squier Affinity Stratocaster HSS` + escucha humana) quedan pendientes de verificación local del usuario.
+- **Desarrollo futuro**: toda nueva funcionalidad (`docs/specs/next/`) se desarrollará en ramas separadas sin modificar `release/0.5` ni la etiqueta `v0.5.0`.
+
 
 
 

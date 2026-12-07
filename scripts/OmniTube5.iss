@@ -3,7 +3,7 @@
 ; Strictly preserves {localappdata}\OmniTube5 user data on upgrade and uninstall (§22, §27.9).
 
 #ifndef AppVersion
-  #define AppVersion "0.1.0-dev"
+  #define AppVersion "0.5.0"
 #endif
 #ifndef StageDir
   #define StageDir "..\dist\staging\installer"

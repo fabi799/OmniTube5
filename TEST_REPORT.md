@@ -191,3 +191,16 @@ Registro real de comprobaciones, compilaciones y pruebas ejecutadas. Ningún res
 - **Validación visual sanitizada (`1920×1080` y `2560×1440`)**: inspeccionadas `docs/screenshots/omnitabs_v2/1080p/09_omnitabs.png` y `1440p/09_omnitabs.png` sin recortes, solapamientos ni datos privados.
 - **Rendimiento Release ASIO**: `BootMs = 1583 ms`, `WorkingSet = 137.39 MB`, `PrivateRAM = 157.61 MB`, `IdleCpu = 0.27 %` (`265.6 ms` en 5 s).
 - **Empaquetado y prueba E2E aislada**: `SHA-256 portable: 736e3e06766313ca56d8a764eb41cc22b773868a11eb227257026b44ab711e43`; `E2E_INSTALL_V2: MS_Basic=True FluidR3Mono=True Sonivox=True Quartet=True`; `%LOCALAPPDATA%\OmniTube5\` intacto.
+
+
+## Ejecución 2026-12-07 — Consolidación y Miniauditoría `v0.5.0` (`REL-050`)
+
+- **Release ASIO (`VERSION = 0.5.0`, `-PromoteStable`)**: **PASS**, `OmniTube5Tests` **66/66 suites PASS, 0 fallos (`2.52 s`)**.
+  - `OmniTuneV050AuditTests` (42 casos 6×7 @ 48 kHz `A4=440 Hz`, MPM): `meanAbs = 0.0019 ct`, `maxAbs = 0.0050 ct`, `missed = 0`, `weak(-36 dBFS) = 0.001 ct`, `harm = 0.001 ct`, `snr20dB = 0.395 ct`, `dropD = 0.002 ct`, estabilización `1` bloque (`~85.3 ms`).
+  - `OmniTabsBulkImportAndBenchmarkTests` (Release): `N=10` (`8.6 ms` / `0.02 ms`), `N=100` (`42.3 ms` / `0.26 ms`), `N=1000` (`582.4 ms` / `2.25 ms`).
+  - `StabilityAndRecoveryV050Tests`: 50 ciclos repetidos + recuperación de JSON corrupto **PASS (255/255)**.
+- **Debug WASAPI**: compilación limpia (`0` errores); la ejecución completa de las 66 suites en `/Od` superó el timeout de 60 s debido al soak de 10 000 bloques + benchmark de 1 000 archivos + 126 bloques de afinador sin optimización (Release verifica 66/66 en `2.52 s`).
+- **Regresión VST3 real (`OmniTube5Vst3Probe.exe`)**: **PASS** (`AmpliTube 5` v5.10.9, `13752 B`, `deltaRMS = 0.00 dB`, `4749 ms`).
+- **Rendimiento Release x64 (`dist\stable\OmniTube5.exe`)**: `BootMs = 1606 ms`, `IdleCpu = 0.19 %`, `WS = 137.66 MB`, `PrivRAM = 159.75 MB`, `VRAM Dedicada = 58.27 MB`, `VRAM Compartida = 3.79 MB`.
+- **Capturas sanitizadas `v0.5.0`**: `docs/screenshots/v0.5.0/1080p/` y `1440p/` (9 vistas c/u); `01_rig.png`, `03_omnitune.png` y `09_omnitabs.png` inspeccionadas visualmente confirmando `v0.5.0 (WASAPI+ASIO)`.
+- **Empaquetado `stable` y E2E**: `OmniTube5-0.5.0-win-x64-portable.zip` (`SHA-256: 523cf6e65a600cb0282ea0da06b46868204e07812b35990521dd6842bdb904fd`), `OmniTube5-0.5.0-win-x64-installer.zip` (`SHA-256: 91b6d5633d6ff47fe5507352b9077ed7525f7079cc70e5762e6fcc3b5ef4a630`), `update-manifest.json` (`SHA-256: 617f49301978a70d9291c9888c1b0ff927a43b5571d09230fc0a77874a68d642`); E2E `install.ps1` (instalación + reinstalación + rollback `0.5.0`) y `backup-userdata.ps1` (backup + restore) **PASS**.
