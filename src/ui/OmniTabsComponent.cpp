@@ -487,6 +487,19 @@ std::optional<juce::WebBrowserComponent::Resource> OmniTabsComponent::handleWebR
     if (cleanPath.contains("..") || cleanPath.contains(":") || cleanPath.startsWithChar('\\'))
         return std::nullopt;
 
+    // Serve the active score directly as raw binary (zero Base64 overhead or atob encoding issues)
+    if (cleanPath == "__active_score")
+    {
+        std::vector<std::byte> copy;
+        {
+            std::lock_guard<std::mutex> lock(activeScoreMutex);
+            copy = activeScoreBytes;
+        }
+        if (copy.empty())
+            return std::nullopt;
+        return juce::WebBrowserComponent::Resource { std::move(copy), "application/octet-stream" };
+    }
+
     const auto rootDir = locateOmniTabsAssetsDir();
     const auto targetFile = rootDir.getChildFile(cleanPath);
     if (!targetFile.existsAsFile())
@@ -513,11 +526,11 @@ void OmniTabsComponent::handleWebEvent(const juce::var& payload)
     if (type == "ready")
     {
         webPageReady = true;
-        if (pendingScoreBase64.isNotEmpty())
+        if (pendingScoreLoad)
         {
-            const auto b64 = pendingScoreBase64;
-            pendingScoreBase64.clear();
-            evalJs("window.OmniTabsBridge && window.OmniTabsBridge.loadScoreBase64(" + jsQuoted(b64) + ");");
+            pendingScoreLoad = false;
+            evalJs("window.OmniTabsBridge && window.OmniTabsBridge.loadScoreUrl('./__active_score?v="
+                   + juce::String(activeScoreNonce) + "');");
         }
         else if (!currentSong.has_value())
         {
@@ -737,14 +750,22 @@ void OmniTabsComponent::loadSongEntry(const omnitabs::SongLibraryEntry& entry)
     if (entry.linkedYouTubeVideoId.isNotEmpty())
         youtubeUrlBox.setText(entry.linkedYouTubeVideoId, juce::dontSendNotification);
 
-    const auto b64 = mb.toBase64Encoding();
+    {
+        std::lock_guard<std::mutex> lock(activeScoreMutex);
+        activeScoreBytes.resize(mb.getSize());
+        if (mb.getSize() > 0)
+            std::memcpy(activeScoreBytes.data(), mb.getData(), mb.getSize());
+        ++activeScoreNonce;
+    }
+
     if (webPageReady && webView != nullptr)
     {
-        evalJs("window.OmniTabsBridge && window.OmniTabsBridge.loadScoreBase64(" + jsQuoted(b64) + ");");
+        evalJs("window.OmniTabsBridge && window.OmniTabsBridge.loadScoreUrl('./__active_score?v="
+               + juce::String(activeScoreNonce) + "');");
     }
     else
     {
-        pendingScoreBase64 = b64;
+        pendingScoreLoad = true;
     }
 }
 

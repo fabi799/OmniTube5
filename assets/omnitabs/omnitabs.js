@@ -152,7 +152,8 @@
   }
 
   function decodeBase64ToUint8Array(b64) {
-    const bin = window.atob(b64);
+    const clean = String(b64 || "").replace(/\s+/g, "");
+    const bin = window.atob(clean);
     const bytes = new Uint8Array(bin.length);
     for (let i = 0; i < bin.length; ++i) {
       bytes[i] = bin.charCodeAt(i);
@@ -278,6 +279,18 @@
   }
 
   window.OmniTabsBridge = {
+    async loadScoreUrl(url) {
+      if (!api) return;
+      try {
+        const res = await fetch(url, { cache: "no-store" });
+        if (!res.ok) throw new Error("HTTP " + res.status);
+        const buf = await res.arrayBuffer();
+        api.load(new Uint8Array(buf));
+      } catch (err) {
+        showBanner("Error cargando partitura: " + (err && err.message ? err.message : String(err)));
+      }
+    },
+
     loadScoreBase64(b64) {
       if (!api) return;
       try {

@@ -14,8 +14,10 @@
 #include <juce_gui_extra/juce_gui_extra.h>
 
 #include <atomic>
+#include <cstddef>
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <thread>
 #include <vector>
 
@@ -105,7 +107,10 @@ private:
     double lastWebMediaTimeMs = 0.0;
     int lastClickedBarIndex = 0;
     double lastClickedBarPosition = 0.0;
-    juce::String pendingScoreBase64;
+    std::mutex activeScoreMutex;
+    std::vector<std::byte> activeScoreBytes;
+    uint64_t activeScoreNonce = 0;
+    bool pendingScoreLoad = false;
     juce::String statusMessage;
 
     std::unique_ptr<juce::WebBrowserComponent> webView;
