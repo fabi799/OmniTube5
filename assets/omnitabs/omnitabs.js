@@ -1,0 +1,430 @@
+(() => {
+  "use strict";
+
+  const hostEl = document.getElementById("alphatab-host");
+  const viewportEl = document.getElementById("score-viewport");
+  const emptyEl = document.getElementById("empty-state");
+  const bannerEl = document.getElementById("status-banner");
+  const ytDockEl = document.getElementById("youtube-dock");
+  const ytStatePill = document.getElementById("yt-state-pill");
+
+  let api = null;
+  let currentMode = "alphaTabSynth"; // alphaTabSynth | localAudioNative | youtubeIframe
+  let currentTheme = "dark";
+  let currentLayout = "page";
+  let currentZoom = 1.0;
+  let currentSpeed = 1.0;
+  let scoreLoaded = false;
+
+  // Official YouTube IFrame API state
+  let ytApiLoading = false;
+  let ytApiReady = false;
+  let ytPlayer = null;
+  let ytPendingVideoId = null;
+  let ytPollTimer = null;
+
+  function emitToNative(type, payload) {
+    try {
+      if (window.__JUCE__ && window.__JUCE__.backend && typeof window.__JUCE__.backend.emitEvent === "function") {
+        window.__JUCE__.backend.emitEvent("omnitabsEvent", Object.assign({ type }, payload || {}));
+      }
+    } catch (err) {
+      // Ignore bridge errors in standalone browser testing
+    }
+  }
+
+  function showBanner(msg) {
+    if (!msg) {
+      bannerEl.classList.add("hidden");
+      bannerEl.textContent = "";
+      return;
+    }
+    bannerEl.textContent = msg;
+    bannerEl.classList.remove("hidden");
+  }
+
+  function buildResourcesForTheme(theme) {
+    if (theme === "light") {
+      return {
+        staffLineColor: "#B0B5B8",
+        barSeparatorColor: "#8C9296",
+        mainGlyphColor: "#181A1B",
+        secondaryGlyphColor: "#4D5356",
+        scoreInfoColor: "#181A1B",
+        barNumberColor: "#8F5A2B"
+      };
+    }
+    return {
+      staffLineColor: "#3C4142",
+      barSeparatorColor: "#505658",
+      mainGlyphColor: "#E1E3DF",
+      secondaryGlyphColor: "#A0A7A5",
+      scoreInfoColor: "#E1E3DF",
+      barNumberColor: "#C18B59"
+    };
+  }
+
+  function initAlphaTab() {
+    if (typeof window.alphaTab === "undefined") {
+      showBanner("Error: alphaTab.min.js no se cargó desde omnitabs_assets/vendor/.");
+      emitToNative("error", { message: "alphaTab.min.js no disponible" });
+      return;
+    }
+
+    const settings = {
+      core: {
+        useWorkers: false, // Runs reliably inside JUCE WebView2 virtual origin without worker CORS issues
+        fontDirectory: "./vendor/font/"
+      },
+      display: {
+        scale: currentZoom,
+        layoutMode: window.alphaTab.LayoutMode.Page,
+        resources: buildResourcesForTheme(currentTheme)
+      },
+      player: {
+        enablePlayer: true,
+        enableCursor: true,
+        enableUserInteraction: true,
+        soundFont: "./vendor/soundfont/sonivox.sf2",
+        scrollElement: viewportEl
+      }
+    };
+
+    api = new window.alphaTab.AlphaTabApi(hostEl, settings);
+
+    api.scoreLoaded.on((score) => {
+      scoreLoaded = true;
+      emptyEl.classList.add("hidden");
+      showBanner("");
+      const tracks = (score.tracks || []).map((t, idx) => ({
+        index: idx,
+        name: t.name || ("Track " + (idx + 1)),
+        isPercussion: !!t.isPercussion
+      }));
+      const masterBars = score.masterBars ? score.masterBars.length : 0;
+      emitToNative("scoreLoaded", {
+        title: score.title || "",
+        artist: score.artist || "",
+        album: score.album || "",
+        tempo: score.tempo || 120,
+        barCount: masterBars,
+        tracks
+      });
+    });
+
+    api.playerPositionChanged.on((e) => {
+      if (currentMode === "alphaTabSynth") {
+        emitToNative("positionChanged", {
+          currentTimeMs: e.currentTime || 0,
+          endTimeMs: e.endTime || 0,
+          currentTick: e.currentTick || 0,
+          endTick: e.endTick || 0
+        });
+      }
+    });
+
+    api.playerStateChanged.on((e) => {
+      if (currentMode === "alphaTabSynth") {
+        emitToNative("stateChanged", {
+          playing: e.state === window.alphaTab.synth.PlayerState.Playing
+        });
+      }
+    });
+
+    api.beatMouseDown.on((beat) => {
+      try {
+        const barIndex = beat && beat.voice && beat.voice.bar && beat.voice.bar.masterBar
+          ? beat.voice.bar.masterBar.index : 0;
+        const barPosition = (beat && beat.voice && beat.voice.bar && beat.voice.bar.masterBar)
+          ? Math.max(0, Math.min(0.999, (beat.absoluteDisplayStart || 0) / Math.max(1, beat.voice.bar.masterBar.calculateDuration())))
+          : 0;
+        emitToNative("beatClicked", { barIndex, barPosition });
+      } catch (_) {}
+    });
+
+    api.error.on((err) => {
+      const msg = (err && err.message) ? err.message : String(err);
+      showBanner("Error al abrir partitura: " + msg);
+      emitToNative("error", { message: msg });
+    });
+
+    emitToNative("ready", { version: "1.9.0" });
+  }
+
+  function decodeBase64ToUint8Array(b64) {
+    const bin = window.atob(b64);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; ++i) {
+      bytes[i] = bin.charCodeAt(i);
+    }
+    return bytes;
+  }
+
+  function applyTheme(theme) {
+    currentTheme = (theme === "light") ? "light" : "dark";
+    document.body.classList.toggle("theme-light", currentTheme === "light");
+    document.body.classList.toggle("theme-dark", currentTheme !== "light");
+    if (api) {
+      Object.assign(api.settings.display.resources, buildResourcesForTheme(currentTheme));
+      api.updateSettings();
+      if (scoreLoaded) api.render();
+    }
+  }
+
+  function ensureYouTubeApiLoaded() {
+    if (ytApiReady || ytApiLoading) return;
+    ytApiLoading = true;
+    window.onYouTubeIframeAPIReady = () => {
+      ytApiReady = true;
+      ytApiLoading = false;
+      if (ytPendingVideoId) {
+        createOrLoadYouTubePlayer(ytPendingVideoId);
+      }
+    };
+    const tag = document.createElement("script");
+    tag.src = "https://www.youtube.com/iframe_api";
+    tag.onerror = () => {
+      ytApiLoading = false;
+      ytStatePill.textContent = "Sin red";
+      emitToNative("youtubeState", { state: "error", message: "No se pudo cargar YouTube IFrame API (sin conexión)." });
+    };
+    document.head.appendChild(tag);
+  }
+
+  function startYtPolling() {
+    stopYtPolling();
+    ytPollTimer = window.setInterval(() => {
+      if (!ytPlayer || typeof ytPlayer.getCurrentTime !== "function") return;
+      if (currentMode !== "youtubeIframe") return;
+      try {
+        const state = ytPlayer.getPlayerState();
+        if (state === 1) { // PLAYING
+          const ms = ytPlayer.getCurrentTime() * 1000.0;
+          if (api && api.player && typeof api.player.updatePosition === "function") {
+            api.player.updatePosition(ms);
+          }
+          emitToNative("youtubePosition", {
+            currentTimeMs: ms,
+            durationMs: (ytPlayer.getDuration ? ytPlayer.getDuration() : 0) * 1000.0
+          });
+        }
+      } catch (_) {}
+    }, 50);
+  }
+
+  function stopYtPolling() {
+    if (ytPollTimer !== null) {
+      window.clearInterval(ytPollTimer);
+      ytPollTimer = null;
+    }
+  }
+
+  function createOrLoadYouTubePlayer(videoId) {
+    ytPendingVideoId = videoId;
+    ytDockEl.classList.remove("hidden");
+
+    if (!ytApiReady || typeof window.YT === "undefined" || !window.YT.Player) {
+      ytStatePill.textContent = "Cargando API...";
+      ensureYouTubeApiLoaded();
+      return;
+    }
+
+    if (ytPlayer && typeof ytPlayer.loadVideoById === "function") {
+      ytPlayer.loadVideoById(videoId);
+      ytStatePill.textContent = "Cargado";
+      return;
+    }
+
+    ytPlayer = new window.YT.Player("yt-player", {
+      videoId,
+      width: "100%",
+      height: "100%",
+      playerVars: {
+        enablejsapi: 1,
+        rel: 0,
+        modestbranding: 1,
+        playsinline: 1
+      },
+      events: {
+        onReady: () => {
+          ytStatePill.textContent = "Listo";
+          emitToNative("youtubeState", { state: "ready", videoId });
+        },
+        onStateChange: (ev) => {
+          const st = ev.data;
+          if (st === 1) {
+            ytStatePill.textContent = "Reproduciendo";
+            startYtPolling();
+            emitToNative("youtubeState", { state: "playing" });
+          } else if (st === 2) {
+            ytStatePill.textContent = "Pausado";
+            emitToNative("youtubeState", { state: "paused" });
+          } else if (st === 3) {
+            ytStatePill.textContent = "Buffering";
+            emitToNative("youtubeState", { state: "buffering" });
+          } else if (st === 0) {
+            ytStatePill.textContent = "Fin";
+            stopYtPolling();
+            emitToNative("youtubeState", { state: "ended" });
+          }
+        },
+        onError: (ev) => {
+          ytStatePill.textContent = "Error " + ev.data;
+          stopYtPolling();
+          emitToNative("youtubeState", { state: "error", code: ev.data });
+        }
+      }
+    });
+  }
+
+  window.OmniTabsBridge = {
+    loadScoreBase64(b64) {
+      if (!api) return;
+      try {
+        const data = decodeBase64ToUint8Array(b64);
+        api.load(data);
+      } catch (err) {
+        showBanner("Error decodificando partitura: " + err.message);
+      }
+    },
+
+    setMode(mode) {
+      currentMode = mode || "alphaTabSynth";
+      if (!api) return;
+      if (currentMode === "alphaTabSynth") {
+        stopYtPolling();
+        if (ytPlayer && typeof ytPlayer.pauseVideo === "function") ytPlayer.pauseVideo();
+        api.settings.player.playerMode = window.alphaTab.PlayerMode.EnabledSynthesizer;
+        api.updateSettings();
+      } else {
+        if (api.player) api.pause();
+        api.settings.player.playerMode = window.alphaTab.PlayerMode.EnabledExternalMedia;
+        api.updateSettings();
+      }
+      ytDockEl.classList.toggle("hidden", currentMode !== "youtubeIframe" && !ytPendingVideoId);
+    },
+
+    play() {
+      if (currentMode === "alphaTabSynth" && api) api.play();
+      else if (currentMode === "youtubeIframe" && ytPlayer && ytPlayer.playVideo) ytPlayer.playVideo();
+    },
+
+    pause() {
+      if (currentMode === "alphaTabSynth" && api) api.pause();
+      else if (currentMode === "youtubeIframe" && ytPlayer && ytPlayer.pauseVideo) ytPlayer.pauseVideo();
+    },
+
+    stop() {
+      if (api) api.stop();
+      if (ytPlayer && ytPlayer.stopVideo) ytPlayer.stopVideo();
+      stopYtPolling();
+    },
+
+    seekMs(ms) {
+      const target = Math.max(0, Number(ms) || 0);
+      if (currentMode === "alphaTabSynth" && api) {
+        api.timePosition = target;
+      } else if (currentMode === "youtubeIframe" && ytPlayer && ytPlayer.seekTo) {
+        ytPlayer.seekTo(target / 1000.0, true);
+      }
+    },
+
+    setSpeed(speed) {
+      currentSpeed = Math.max(0.25, Math.min(2.0, Number(speed) || 1.0));
+      if (api) api.playbackSpeed = currentSpeed;
+      if (ytPlayer && typeof ytPlayer.setPlaybackRate === "function") {
+        ytPlayer.setPlaybackRate(currentSpeed);
+      }
+    },
+
+    setTrack(trackIndex) {
+      if (!api || !api.score || !api.score.tracks) return;
+      const idx = Math.max(0, Math.min(api.score.tracks.length - 1, Number(trackIndex) || 0));
+      api.renderTracks([api.score.tracks[idx]]);
+    },
+
+    setTrackMute(trackIndex, muted) {
+      if (!api || !api.score || !api.score.tracks) return;
+      const idx = Math.max(0, Math.min(api.score.tracks.length - 1, Number(trackIndex) || 0));
+      api.changeTrackMute([api.score.tracks[idx]], !!muted);
+    },
+
+    setTrackSolo(trackIndex, solo) {
+      if (!api || !api.score || !api.score.tracks) return;
+      const idx = Math.max(0, Math.min(api.score.tracks.length - 1, Number(trackIndex) || 0));
+      api.changeTrackSolo([api.score.tracks[idx]], !!solo);
+    },
+
+    setLayout(layout) {
+      currentLayout = (layout === "horizontal") ? "horizontal" : "page";
+      if (!api) return;
+      api.settings.display.layoutMode = (currentLayout === "horizontal")
+        ? window.alphaTab.LayoutMode.Horizontal
+        : window.alphaTab.LayoutMode.Page;
+      api.updateSettings();
+      if (scoreLoaded) api.render();
+    },
+
+    setTheme(theme) {
+      applyTheme(theme);
+    },
+
+    setZoom(zoom) {
+      currentZoom = Math.max(0.6, Math.min(1.6, Number(zoom) || 1.0));
+      if (!api) return;
+      api.settings.display.scale = currentZoom;
+      api.updateSettings();
+      if (scoreLoaded) api.render();
+    },
+
+    setLoopRangeTicks(enabled, startBar, endBar) {
+      if (!api || !api.score || !api.score.masterBars) return;
+      api.isLooping = !!enabled;
+      if (!enabled) {
+        api.playbackRange = null;
+        return;
+      }
+      const bars = api.score.masterBars;
+      const s = Math.max(0, Math.min(bars.length - 1, Number(startBar) || 0));
+      const e = Math.max(s, Math.min(bars.length - 1, Number(endBar) || s));
+      const startTick = bars[s].start;
+      const endTick = bars[e].start + bars[e].calculateDuration();
+      api.playbackRange = { startTick, endTick };
+    },
+
+    applySyncPoints(flatSyncPointsJson) {
+      if (!api || !api.score) return;
+      try {
+        const pts = JSON.parse(flatSyncPointsJson || "[]");
+        if (typeof api.score.applyFlatSyncPoints === "function") {
+          api.score.applyFlatSyncPoints(pts);
+          if (typeof api.updateSyncPoints === "function") {
+            api.updateSyncPoints();
+          }
+        }
+      } catch (err) {
+        showBanner("Error aplicando SyncMap: " + err.message);
+      }
+    },
+
+    updateExternalPositionMs(ms) {
+      if (api && api.player && typeof api.player.updatePosition === "function") {
+        api.player.updatePosition(Math.max(0, Number(ms) || 0));
+      }
+    },
+
+    loadYouTubeVideo(videoId) {
+      if (!videoId) return;
+      createOrLoadYouTubePlayer(videoId);
+    },
+
+    clearYouTubeVideo() {
+      ytPendingVideoId = null;
+      stopYtPolling();
+      if (ytPlayer && typeof ytPlayer.stopVideo === "function") ytPlayer.stopVideo();
+      ytDockEl.classList.add("hidden");
+    }
+  };
+
+  window.addEventListener("DOMContentLoaded", initAlphaTab);
+})();

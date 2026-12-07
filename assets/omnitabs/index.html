@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>OmniTabs — Interactive Tablature Engine</title>
+  <link rel="stylesheet" href="./omnitabs.css" />
+</head>
+<body class="theme-dark">
+  <div id="app-shell">
+    <div id="status-banner" class="hidden"></div>
+
+    <div id="workspace">
+      <div id="score-viewport">
+        <div id="empty-state">
+          <div class="empty-title">OmniTabs — Tablatura interactiva</div>
+          <div class="empty-sub">Importa un archivo Guitar Pro (.gp, .gpx, .gp5, .gp4, .gp3) o MusicXML (.musicxml, .xml, .mxl), o carga el riff de demostración incluido.</div>
+        </div>
+        <div id="alphatab-host"></div>
+      </div>
+
+      <!-- Visible official YouTube IFrame Player dock (>= 320x180 when active; never hidden) -->
+      <div id="youtube-dock" class="hidden">
+        <div class="yt-header">
+          <span id="yt-title">YouTube IFrame Player (oficial)</span>
+          <span id="yt-state-pill" class="pill">Listo</span>
+        </div>
+        <div id="yt-player-wrap">
+          <div id="yt-player"></div>
+        </div>
+        <div class="yt-note">Reproducción oficial vía YouTube IFrame API. Sin descarga ni extracción de audio.</div>
+      </div>
+    </div>
+  </div>
+
+  <script src="./vendor/alphaTab.min.js"></script>
+  <script src="./omnitabs.js"></script>
+</body>
+</html>

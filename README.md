@@ -62,3 +62,12 @@ Las compilaciones de desarrollo se guardan en `dist/development/<Config>/`. La c
 - [TEST_REPORT.md](TEST_REPORT.md) — Registro real de comprobaciones y pruebas.
 - [KNOWN_ISSUES.md](KNOWN_ISSUES.md) — Limitaciones y bloqueos activos.
 - [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) — Dependencias y obligaciones de licencia.
+
+
+## Módulo integrado OmniTabs (`Ctrl+9`)
+
+OmniTube 5 integra **OmniTabs** directamente como novena pestaña del workstation:
+- **Tablaturas interactivas offline**: importa archivos Guitar Pro (`.gp`, `.gpx`, `.gp5`, `.gp4`, `.gp3`) y MusicXML (`.musicxml`, `.xml`, `.mxl`) arrastrando y soltando o desde `+ Importar Tab`, o prueba el riff original incluido con `Cargar Demo`. Los archivos originales del usuario nunca se modifican.
+- **Reproducción sincronizada (3 modos)**: sintetizador offline **alphaTab 1.9.0** (`Bravura` + `sonivox.sf2`), **Audio Local post-VST3** (toca encima a través de **AmpliTube 5 VST3** sin conflictos de audio) y **YouTube IFrame Player oficial** visible.
+- **Sync Map Editor y alineador DTW**: ancla compases manualmente (`+ Anclar compas`, `Lead-in`, `Undo`/`Redo`) o ejecuta `Alinear (DTW)` sobre audio local fuera del hilo de audio para revisión manual.
+- **Integración con el Rig**: asocia cada canción a una escena de **AmpliTube 5** y cárgala en 1 clic desde el panel derecho.

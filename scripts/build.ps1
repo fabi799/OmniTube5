@@ -144,6 +144,12 @@ $workerPath = Join-Path $buildDir "$Config\OmniTube5ScanWorker.exe"
 if (Test-Path $workerPath) {
     Copy-Item -Force $workerPath (Join-Path $devOutDir "OmniTube5ScanWorker.exe")
 }
+$tabsAssetsSrc = Join-Path (Split-Path -Parent $exePath) "omnitabs_assets"
+if (Test-Path -LiteralPath $tabsAssetsSrc) {
+    $tabsAssetsDev = Join-Path $devOutDir "omnitabs_assets"
+    if (Test-Path -LiteralPath $tabsAssetsDev) { Remove-Item -LiteralPath $tabsAssetsDev -Recurse -Force }
+    Copy-Item -Recurse -Force $tabsAssetsSrc $tabsAssetsDev
+}
 Write-Host "[OK] Compilacion de desarrollo guardada en: $devOutDir\OmniTube5.exe" -ForegroundColor Green
 
 if ($PromoteStable) {
@@ -156,6 +162,11 @@ if ($PromoteStable) {
     Copy-Item -Force $exePath (Join-Path $stableOutDir "OmniTube5.exe")
     if (Test-Path $workerPath) {
         Copy-Item -Force $workerPath (Join-Path $stableOutDir "OmniTube5ScanWorker.exe")
+    }
+    if (Test-Path -LiteralPath $tabsAssetsSrc) {
+        $tabsAssetsStable = Join-Path $stableOutDir "omnitabs_assets"
+        if (Test-Path -LiteralPath $tabsAssetsStable) { Remove-Item -LiteralPath $tabsAssetsStable -Recurse -Force }
+        Copy-Item -Recurse -Force $tabsAssetsSrc $tabsAssetsStable
     }
     Write-Host "[OK] Compilacion promovida a: $stableOutDir\OmniTube5.exe" -ForegroundColor Green
 }

@@ -115,6 +115,18 @@ add_library(omnitube_core STATIC
     src/advanced/PracticeMetricsAnalyzer.cpp
     src/updater/UpdateManager.h
     src/updater/UpdateManager.cpp
+    src/omnitabs/ScoreImporter.h
+    src/omnitabs/ScoreImporter.cpp
+    src/omnitabs/SyncMap.h
+    src/omnitabs/SyncMap.cpp
+    src/omnitabs/SongLibrary.h
+    src/omnitabs/SongLibrary.cpp
+    src/omnitabs/TabSearchProviders.h
+    src/omnitabs/TabSearchProviders.cpp
+    src/omnitabs/TransportCoordinator.h
+    src/omnitabs/TransportCoordinator.cpp
+    src/omnitabs/LocalAudioAligner.h
+    src/omnitabs/LocalAudioAligner.cpp
     src/audio/AudioEngine.h
     src/audio/AudioEngine.cpp
     third_party/pitch-detector-tuner/PitchDetector.h
@@ -151,10 +163,11 @@ target_compile_definitions(omnitube_core
         JUCE_PLUGINHOST_VST=0
         JUCE_PLUGINHOST_AU=0
         JUCE_PLUGINHOST_LV2=0
-        JUCE_WEB_BROWSER=0
         JUCE_USE_CURL=0
         JUCE_DISPLAY_SPLASH_SCREEN=0
         JUCE_MODAL_LOOPS_PERMITTED=0
+    PRIVATE
+        JUCE_WEB_BROWSER=0
 )
 
 target_link_libraries(omnitube_core
@@ -203,13 +216,36 @@ add_executable(OmniTube5 WIN32
     src/ui/PluginEditorWindow.cpp
     src/ui/SettingsComponent.h
     src/ui/SettingsComponent.cpp
+    src/ui/OmniTabsComponent.h
+    src/ui/OmniTabsComponent.cpp
     "${CMAKE_CURRENT_BINARY_DIR}/generated/OmniTube5.rc"
 )
 
 target_compile_definitions(OmniTube5
     PRIVATE
         JUCE_STANDALONE_APPLICATION=1
+        JUCE_WEB_BROWSER=1
+        JUCE_USE_WIN_WEBVIEW2=1
+        JUCE_USE_WIN_WEBVIEW2_WITH_STATIC_LINKING=1
 )
+
+if(WIN32)
+    configure_file(
+        "${OMNITUBE_WEBVIEW2_STATIC_LIB}"
+        "${CMAKE_CURRENT_BINARY_DIR}/generated/WebView2LoaderStatic.lib"
+        COPYONLY
+    )
+    target_include_directories(OmniTube5
+        PRIVATE
+            "${OMNITUBE_WEBVIEW2_INCLUDE_DIR}"
+    )
+    target_link_libraries(OmniTube5
+        PRIVATE
+            "generated/WebView2LoaderStatic"
+            Shlwapi
+            Version
+    )
+endif()
 
 target_link_libraries(OmniTube5
     PRIVATE
@@ -217,6 +253,21 @@ target_link_libraries(OmniTube5
         juce::juce_gui_basics
         juce::juce_gui_extra
         juce::juce_audio_utils
+)
+
+# Stage local OmniTabs web frontend + pinned alphaTab 1.9.0 assets next to OmniTube5.exe
+add_custom_command(TARGET OmniTube5 POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:OmniTube5>/omnitabs_assets/vendor/font"
+    COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:OmniTube5>/omnitabs_assets/vendor/soundfont"
+    COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_CURRENT_SOURCE_DIR}/assets/omnitabs" "$<TARGET_FILE_DIR:OmniTube5>/omnitabs_assets"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${OMNITUBE_ALPHATAB_DIST_DIR}/alphaTab.min.js" "$<TARGET_FILE_DIR:OmniTube5>/omnitabs_assets/vendor/alphaTab.min.js"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${OMNITUBE_ALPHATAB_DIST_DIR}/alphaTab.worker.min.mjs" "$<TARGET_FILE_DIR:OmniTube5>/omnitabs_assets/vendor/alphaTab.worker.min.mjs"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${OMNITUBE_ALPHATAB_DIST_DIR}/alphaTab.worklet.min.mjs" "$<TARGET_FILE_DIR:OmniTube5>/omnitabs_assets/vendor/alphaTab.worklet.min.mjs"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${OMNITUBE_ALPHATAB_DIST_DIR}/font/Bravura.woff2" "$<TARGET_FILE_DIR:OmniTube5>/omnitabs_assets/vendor/font/Bravura.woff2"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${OMNITUBE_ALPHATAB_DIST_DIR}/font/Bravura-OFL.txt" "$<TARGET_FILE_DIR:OmniTube5>/omnitabs_assets/vendor/font/Bravura-OFL.txt"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${OMNITUBE_ALPHATAB_DIST_DIR}/soundfont/sonivox.sf2" "$<TARGET_FILE_DIR:OmniTube5>/omnitabs_assets/vendor/soundfont/sonivox.sf2"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${OMNITUBE_ALPHATAB_DIST_DIR}/soundfont/LICENSE" "$<TARGET_FILE_DIR:OmniTube5>/omnitabs_assets/vendor/soundfont/LICENSE"
+    COMMENT "Staging OmniTabs assets (alphaTab 1.9.0 + Bravura + sonivox.sf2)"
 )
 
 # ---------------------------------------------------------------------------
@@ -229,6 +280,7 @@ add_executable(OmniTube5ScanWorker
 target_compile_definitions(OmniTube5ScanWorker
     PRIVATE
         JUCE_STANDALONE_APPLICATION=0
+        JUCE_WEB_BROWSER=0
 )
 
 target_link_libraries(OmniTube5ScanWorker
@@ -253,6 +305,7 @@ if(OMNITUBE_BUILD_TESTS)
     target_compile_definitions(OmniTube5Tests
         PRIVATE
             JUCE_STANDALONE_APPLICATION=0
+            JUCE_WEB_BROWSER=0
     )
 
     target_link_libraries(OmniTube5Tests
@@ -272,6 +325,7 @@ if(OMNITUBE_BUILD_TESTS)
     target_compile_definitions(OmniTube5Vst3Probe
         PRIVATE
             JUCE_STANDALONE_APPLICATION=0
+            JUCE_WEB_BROWSER=0
     )
 
     target_link_libraries(OmniTube5Vst3Probe

@@ -31,7 +31,8 @@ MainComponent::MainComponent(const AppPaths& paths,
       practiceComponent(paths, engine),
       toneLabComponent(paths, engine),
       studioAndTheoryComponent(paths, engine),
-      settingsComponent(paths, ampliTubeInfo)
+      settingsComponent(paths, ampliTubeInfo),
+      omniTabsComponent(paths, engine, scenes)
 {
     setLookAndFeel(&lookAndFeel);
     setWantsKeyboardFocus(true);
@@ -125,7 +126,8 @@ MainComponent::MainComponent(const AppPaths& paths,
         { juce::String::fromUTF8("Práctica y Grab."), "Ctrl+5", StudioIconType::practice },
         { "Tone Lab",                                 "Ctrl+6", StudioIconType::tonelab },
         { juce::String::fromUTF8("Estudio y Teoría"), "Ctrl+7", StudioIconType::studio },
-        { "Ajustes",                                  "Ctrl+8", StudioIconType::settings }
+        { "Ajustes",                                  "Ctrl+8", StudioIconType::settings },
+        { "OmniTabs",                                 "Ctrl+9", StudioIconType::tabs }
     });
     sidebarNav.setCollapsed(settingsData.sidebarCollapsed);
     sidebarNav.onModuleSelected = [this](int idx) { selectModule(idx); };
@@ -385,10 +387,16 @@ MainComponent::MainComponent(const AppPaths& paths,
         &practiceComponent,
         &toneLabComponent,
         &studioAndTheoryComponent,
-        &settingsComponent
+        &settingsComponent,
+        &omniTabsComponent
     };
     for (auto* comp : moduleComponents)
         addChildComponent(comp);
+
+    omniTabsComponent.onLoadSceneRequested = [this](const juce::String& sceneId)
+    {
+        handleLoadSceneById(sceneId);
+    };
 
     dashboardComponent.onOpenAudioSettingsRequested = [this] { openAudioSettingsDialog(); };
     dashboardComponent.onOpenRigTabRequested = [this] { selectModule(kModRig); };
@@ -553,12 +561,18 @@ MainComponent::~MainComponent()
     setLookAndFeel(nullptr);
 }
 
-void MainComponent::selectModule(int index, bool persist)
+void MainComponent::selectModule(int index, bool persist, bool headlessCapture)
 {
+    const int previousModule = activeModuleIndex;
     activeModuleIndex = std::clamp(index, 0, kModCount - 1);
     sidebarNav.setSelectedIndex(activeModuleIndex);
     for (int i = 0; i < kModCount; ++i)
         moduleComponents[static_cast<size_t>(i)]->setVisible(i == activeModuleIndex);
+
+    if (previousModule == kModOmniTabs && activeModuleIndex != kModOmniTabs)
+        omniTabsComponent.onModuleDeactivated();
+    if (activeModuleIndex == kModOmniTabs)
+        omniTabsComponent.onModuleActivated(headlessCapture);
 
     if (persist && settingsData.lastActiveModule != activeModuleIndex)
     {
@@ -1252,7 +1266,7 @@ bool MainComponent::keyPressed(const juce::KeyPress& key)
     if (mods.isCommandDown() && !mods.isShiftDown() && !mods.isAltDown())
     {
         const int code = key.getKeyCode();
-        if (code >= '1' && code <= '8')
+        if (code >= '1' && code <= '9')
         {
             selectModule(code - '1');
             return true;
@@ -1655,12 +1669,13 @@ void MainComponent::captureAllModulesToDirectory(const juce::File& outputDir, in
         "05_practica.png",
         "06_tonelab.png",
         "07_estudio_teoria.png",
-        "08_ajustes.png"
+        "08_ajustes.png",
+        "09_omnitabs.png"
     };
 
     for (int i = 0; i < kModCount; ++i)
     {
-        selectModule(i, false);
+        selectModule(i, false, true);
         resized();
         timerCallback();
         auto img = createComponentSnapshot(getLocalBounds(), true, 1.0f);

@@ -69,3 +69,14 @@ En **Ajustes -> Actualizaciones y Rendimiento**:
 | `F2` | Abrir / enfocar el editor nativo de **AmpliTube 5** |
 | `Ctrl+Shift+C` | Activar / desactivar **Modo compacto** |
 | `Ctrl+Shift+L` | Activar / desactivar **Modo bajo consumo visual (10 Hz)** |
+
+
+## 10. Pestaña OmniTabs (`Ctrl+9`) — Tablaturas interactivas y reproducción sincronizada
+
+1. **Importar partituras**: pulsa `+ Importar Tab` o arrastra un archivo `.gp`, `.gpx`, `.gp5`, `.gp4`, `.gp3`, `.musicxml`, `.xml` o `.mxl` sobre el escenario central. OmniTube 5 guarda una copia interna en `%LOCALAPPDATA%\OmniTube5\omnitabs\scores\` y nunca modifica tus archivos originales.
+2. **Probar sin archivos propios**: pulsa `Cargar Demo` para abrir el riff original multi-pista (`Lead Guitar` + `Electric Bass`).
+3. **Controles de lectura y práctica**: selecciona pista, alterna vista `Página`/`Horizontal`, lienzo `Oscuro`/`Claro`, zoom (`60%`–`160%`), velocidad (`50%`–`150%`), **Bucle A-B** por compases y **Speed Trainer** (+5 % cada 2 bucles).
+4. **Tocar encima de la grabación original**:
+   - **Audio Local (Post-VST3)**: carga un archivo WAV/FLAC/MP3/OGG local con `Cargar Audio Local...`; se reproduce en el bus post-VST3 para que tu guitarra siga sonando a través de **AmpliTube 5 VST3**. Puedes usar `Alinear (DTW)` para proponer puntos de sincronización y ajustarlos en `EDITOR SYNC MAP`.
+   - **YouTube IFrame Oficial**: pega una URL o ID de YouTube (11 caracteres) y pulsa `Cargar YouTube` para abrir el reproductor oficial visible junto a la partitura y sincronizarlo mediante `SyncMap`.
+5. **Escena de AmpliTube por canción**: elige tu escena en `ESCENA AMPLI / RIG` y pulsa `Cargar Escena` para preparar tu sonido al instante.

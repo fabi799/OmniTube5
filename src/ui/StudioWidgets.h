@@ -20,6 +20,7 @@ enum class StudioIconType
     tonelab,
     studio,
     settings,
+    tabs,
     mute,
     bypass,
     audio,

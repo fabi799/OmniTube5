@@ -111,6 +111,16 @@ juce::Path createStudioIconPath(StudioIconType type)
             p.addEllipse(5.5f, 10.1f, 2.8f, 2.8f);
             break;
 
+        case StudioIconType::tabs:
+            // Guitar tablature staff lines + fret marker note
+            p.startNewSubPath(1.5f, 3.2f); p.lineTo(14.5f, 3.2f);
+            p.startNewSubPath(1.5f, 6.4f); p.lineTo(14.5f, 6.4f);
+            p.startNewSubPath(1.5f, 9.6f); p.lineTo(14.5f, 9.6f);
+            p.startNewSubPath(1.5f, 12.8f); p.lineTo(14.5f, 12.8f);
+            p.addEllipse(4.5f, 5.1f, 2.6f, 2.6f);
+            p.addEllipse(9.2f, 8.3f, 2.6f, 2.6f);
+            break;
+
         case StudioIconType::mute:
             p.startNewSubPath(3.0f, 6.0f); p.lineTo(6.5f, 6.0f); p.lineTo(10.0f, 3.0f);
             p.lineTo(10.0f, 13.0f); p.lineTo(6.5f, 10.0f); p.lineTo(3.0f, 10.0f); p.closeSubPath();

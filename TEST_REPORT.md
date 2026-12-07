@@ -162,3 +162,15 @@ Registro real de comprobaciones, compilaciones y pruebas ejecutadas. Ningún res
   - **RAM Privada**: `160.74 MB` (antes) → **`157.03 MB`** (después, `−3.71 MB`)
   - **CPU en reposo (5 s)**: `0.77 %` / `765.6 ms` (antes) → **`0.31 %` / `312.5 ms`** (después, **`−59.7 %`**)
   - *Nota*: GPU/VRAM en reposo y latencia/XRuns reales con Behringer UMC204HD requieren verificación física local del usuario.
+
+
+## Ejecución 2026-12-07 — Integración completa de OmniTabs (`OT-00`–`OT-09`, `ADR-0004`)
+
+- **Compilación Debug WASAPI**: `powershell -ExecutionPolicy Bypass -File .\scripts\build.ps1 -Config Debug -JuceDir .\references\JUCE` -> **PASS** (`OmniTube5.exe` enlazado estáticamente con `Microsoft.Web.WebView2 1.0.2903.40` y `omnitabs_assets/` desplegado).
+- **Tests Debug (`OmniTube5Tests`)**: `powershell -ExecutionPolicy Bypass -File .\scripts\test.ps1 -Config Debug` -> **60/60 suites PASS, 0 fallos (`2.09 s`)**.
+- **Compilación Release ASIO (`-PromoteStable`)**: `powershell -ExecutionPolicy Bypass -File .\scripts\build.ps1 -Config Release -EnableAsio -PromoteStable -JuceDir .\references\JUCE` -> **PASS** (`dist/stable/OmniTube5.exe` + `dist/stable/omnitabs_assets/`).
+- **Tests Release (`OmniTube5Tests`)**: `powershell -ExecutionPolicy Bypass -File .\scripts\test.ps1 -Config Release` -> **60/60 suites PASS, 0 fallos (`0.83 s`)**.
+- **Regresión VST3 real (`OmniTube5Vst3Probe.exe`)**: **PASS** contra `AmpliTube 5.vst3` v5.10.9 (`13752` bytes, `deltaRMS = 0.00 dB`).
+- **Validación visual sanitizada**: `.\dist\stable\OmniTube5.exe --capture-ui docs\screenshots\omnitabs --width 1920 --height 1080` -> 9 PNGs generados (`01_rig.png`..`09_omnitabs.png`); inspeccionadas `01_rig.png` y `09_omnitabs.png`, corregidos 2 guiones UTF-8 (`—`) y re-verificada `09_omnitabs.png`.
+- **Rendimiento Release ASIO (WebView2 diferido)**: `BootMs = 1839 ms`, `WorkingSet = 137.3 MB`, `PrivateRAM = 155.62 MB`, `IdleCpu = 0.38 %` (`375 ms` en 5 s).
+- **Empaquetado y prueba E2E aislada del instalador**: `scripts/package.ps1 -Config Release -Channel development` (`SHA-256 portable: 73aea18fa1ba433422acdacd6fda482b15727f96353009f1991efbd697eb6548`) + `scripts/install.ps1` en carpeta temporal aislada -> **PASS** (`OmniTube5.exe`, `alphaTab.min.js`, `Bravura.woff2`, `sonivox.sf2`, `omnitube_demo_riff.musicxml` verificados; `%LOCALAPPDATA%\OmniTube5\` intacto).

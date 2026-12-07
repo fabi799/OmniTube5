@@ -19,6 +19,7 @@ public:
     [[nodiscard]] juce::File getPracticeDir() const;
     [[nodiscard]] juce::File getRecordingsDir() const;
     [[nodiscard]] juce::File getUpdatesDir() const;
+    [[nodiscard]] juce::File getOmniTabsDir() const;
 
     // Ensures OmniTube5's own user data directories exist (never touches AmpliTube folders)
     [[nodiscard]] bool ensureUserDirectoriesExist() const;

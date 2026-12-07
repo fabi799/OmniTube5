@@ -85,5 +85,22 @@ Registro de decisiones arquitectónicas (ADR). Estado actual: **ADR-0001 ACCEPTE
   - Iconografía 100 % vectorial propia mediante `juce::Path` (`StudioIcon`), cero emojis y cero dependencias externas nuevas.
   - Framework conservado: **JUCE 9.0.6 nativo** (sin cambios de framework ni pérdida de funcionalidades).
 
+## ADR-0004 — Integración de OmniTabs: alphaTab 1.9.0 en WebView2 diferido + núcleo nativo C++20
+
+- **Estado**: **ACCEPTED** (2026-12-07).
+- **Tareas**: `OT-00`–`OT-09` (`OMNITABS_SPEC.md`).
+- **Contexto**: Integrar una experiencia de tablaturas interactivas tipo Songsterr / Guitar Pro 8 / Soundslice como nueva pestaña dentro de OmniTube 5, sin romper el motor de audio nativo C++/JUCE, sin añadir dependencias de Node/npm en la máquina del usuario y respetando estrictamente licencias y términos de servicio de terceros.
+- **Decisión**:
+  - **Motor de partitura y tablatura**: adoptar el paquete oficial precompilado **`@coderline/alphatab` `1.9.0`** (`MPL-2.0`, SHA-256 `e9e9b795f9803fda6cf00c0e6c8cb412c6e1033fb7979fc1bc40c1e1ecccaf35`), junto con su fuente SMuFL **Bravura** (`OFL-1.1`) y SoundFont **`sonivox.sf2`** (`Apache-2.0`), servidos localmente mediante `juce::WebBrowserComponent::Options::withResourceProvider` bajo el origen virtual `https://juce.backend/` (100 % operativo offline, sin CDN ni servidor HTTP local en `localhost`).
+  - **Host embebido diferido**: habilitar `JUCE_WEB_BROWSER=1` y `JUCE_USE_WIN_WEBVIEW2_WITH_STATIC_LINKING=1` **únicamente** en el ejecutable GUI `OmniTube5` usando el paquete oficial **`Microsoft.Web.WebView2` `1.0.2903.40`** (`BSD-3-Clause`, SHA-256 `ef128016dd1e51c59178c827ed5b8aa3322c57afa8675d930f8109505542ad74`), manteniendo `omnitube_core`, `OmniTube5Tests` y `OmniTube5ScanWorker` libres de WebView2 (`JUCE_WEB_BROWSER=0`). La instancia de `WebView2` se crea de forma **diferida** al abrir por primera vez la pestaña `OmniTabs` para mantener `0 ms` de sobrecoste en el arranque de OmniTube 5.
+  - **Núcleo nativo C++20 en `omnitube_core` (`src/omnitabs/`)**: `ScoreImporter` (validación estricta de extensiones, límite 32 MB, protección ZIP-bomb/path-traversal/XXE, SHA-256 y copia gestionada preservando originales en solo lectura), `SongLibrary` (JSON versionado atómico en `%LOCALAPPDATA%\OmniTube5\omnitabs\`), `SyncMap` (puntos de anclaje por compás con Undo/Redo y exportación `FlatSyncPoint` con clave `barOccurence`), `TransportCoordinator` (reloj único con generación de sesión y 3 modos mutuamente excluyentes: `alphaTabSynth`, `localAudioNative`, `youtubeIframe`), `TabSearchProviders` (YouTube Data API v3 con clave opcional en Windows Credential Manager, MusicBrainz v2 y enlaces externos autorizados sin scraping) y `LocalAudioAligner` (detección de onsets + DTW cancelable fuera del hilo RT).
+  - **Coexistencia de audio real con AmpliTube 5**: para pistas de audio locales (`.wav`, `.flac`, `.mp3`, `.ogg`), OmniTabs reutiliza `AudioEngine::BackingTrackPlayer` en el bus post-VST3 para que la guitarra continúe procesándose a través de AmpliTube 5 VST3 sin conflictos de driver ASIO/WASAPI. Para YouTube, se incrusta el **YouTube IFrame Player API oficial** en un contenedor visible (`>= 300×170 px`) sin descarga ni extracción de audio.
+- **Alternativas descartadas**:
+  - **Scraper / API privada de Songsterr o Ultimate Guitar**: descartado por incumplir términos de servicio y ser frágil.
+  - **Renderizador de tablatura propio desde cero en JUCE `Graphics`**: descartado por complejidad desproporcionada frente a la madurez de alphaTab para GP3/GP4/GP5/GPX/GP/MusicXML.
+  - **Electron / Chromium embebido / servidor local Node**: descartado por coste de RAM, tamaño del binario y duplicidad de ecosistemas.
+- **Referencias auditadas**: registradas con commits y licencias en `docs/OMNITABS_REFERENCES.md` y `THIRD_PARTY_LICENSES.md`.
+
+
 
 

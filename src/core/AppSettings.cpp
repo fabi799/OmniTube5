@@ -81,7 +81,7 @@ AppSettingsData AppSettings::load() const
             data.customUpdateManifestUrl = obj->getProperty("customUpdateManifestUrl").toString().trim();
 
         if (obj->hasProperty("lastActiveModule"))
-            data.lastActiveModule = std::clamp(static_cast<int>(obj->getProperty("lastActiveModule")), 0, 7);
+            data.lastActiveModule = std::clamp(static_cast<int>(obj->getProperty("lastActiveModule")), 0, 8);
         if (obj->hasProperty("windowWidth"))
             data.windowWidth = std::clamp(static_cast<int>(obj->getProperty("windowWidth")), 1024, 3840);
         if (obj->hasProperty("windowHeight"))

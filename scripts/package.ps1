@@ -47,6 +47,10 @@ Copy-Item -Force $sourceExe (Join-Path $portableStage "OmniTube5.exe")
 if (Test-Path $sourceWorker) {
     Copy-Item -Force $sourceWorker (Join-Path $portableStage "OmniTube5ScanWorker.exe")
 }
+$sourceTabsAssets = Join-Path $sourceDir "omnitabs_assets"
+if (Test-Path -LiteralPath $sourceTabsAssets) {
+    Copy-Item -Recurse -Force $sourceTabsAssets (Join-Path $portableStage "omnitabs_assets")
+}
 foreach ($doc in @("README.md", "CHANGELOG.md", "THIRD_PARTY_LICENSES.md", "KNOWN_ISSUES.md", "VERSION")) {
     $docPath = Join-Path $repoRoot $doc
     if (Test-Path $docPath) { Copy-Item -Force $docPath (Join-Path $portableStage $doc) }

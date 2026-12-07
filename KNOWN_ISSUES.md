@@ -28,5 +28,7 @@ Registro vivo de bloqueos técnicos, limitaciones arquitectónicas y riesgos con
    - Para actualizaciones firmadas de producción, el propietario debe generar su par de claves ECDSA P-256 fuera del repositorio mediante `scripts/sign-manifest.ps1 -GenerateKeys` y anclar su clave pública de 72 bytes antes de publicar una Release estable.
    - Inno Setup (`ISCC.exe`) no está instalado localmente; el empaquetado genera siempre ZIP portable + ZIP instalador autónomo (`install.ps1`/`uninstall.ps1`) y deja listo `scripts/OmniTube5.iss` para compilar `setup.exe` cuando `ISCC.exe` esté presente.
 
-5. **Pruebas físicas pendientes**
+5. **Pruebas físicas e interactivas pendientes**
    - La prueba real de latencia/estabilidad y aislamiento guitarra/micrófono con **Behringer UMC204HD** (`OMNI-010`/`OMNI-050`), el editor nativo gráfico de AmpliTube con un preset personal (`OMNI-020`/`OMNI-030`) y el afinador/Tone Lab con guitarra real **Squier Affinity Stratocaster HSS** (`OMNI-040`/`OMNI-070`/`OMNI-080`) requieren intervención física del usuario.
+   - En **OmniTabs (`OT-01`..`OT-06`)**: la verificación interactiva en vivo de WebView2 + alphaTab 1.9.0 con sonido Sonivox, YouTube IFrame oficial con conexión a Internet y coexistencia de audio WASAPI/ASIO con UMC204HD requiere prueba interactiva local del usuario.
+   - Proveedores externos (Songsterr, Ultimate Guitar): no existe API pública oficial de exportación; OmniTabs abre búsquedas autorizadas en el navegador del usuario e importa archivos locales autorizados sin scraping.

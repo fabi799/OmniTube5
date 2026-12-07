@@ -129,10 +129,16 @@ try {
         Copy-Item -Force $_.FullName (Join-Path $InstallDir $_.Name)
     }
     $docsSrc = Join-Path $SourceDir "docs"
-    if (Test-Path $docsSrc) {
+    if (Test-Path -LiteralPath $docsSrc) {
         $docsDst = Join-Path $InstallDir "docs"
         New-Item -ItemType Directory -Force -Path $docsDst | Out-Null
         Copy-Item -Recurse -Force (Join-Path $docsSrc "*") $docsDst
+    }
+    $tabsSrc = Join-Path $SourceDir "omnitabs_assets"
+    if (Test-Path -LiteralPath $tabsSrc) {
+        $tabsDst = Join-Path $InstallDir "omnitabs_assets"
+        if (Test-Path -LiteralPath $tabsDst) { Remove-Item -LiteralPath $tabsDst -Recurse -Force }
+        Copy-Item -Recurse -Force $tabsSrc $tabsDst
     }
 
     # Ensure install.ps1 and uninstall.ps1 are present in InstallDir for future updates/uninstalls

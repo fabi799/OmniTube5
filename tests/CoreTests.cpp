@@ -19,6 +19,12 @@
 #include "tuner/OmniTuneEngine.h"
 #include "tuner/TuningDefinitions.h"
 #include "updater/UpdateManager.h"
+#include "omnitabs/LocalAudioAligner.h"
+#include "omnitabs/ScoreImporter.h"
+#include "omnitabs/SongLibrary.h"
+#include "omnitabs/SyncMap.h"
+#include "omnitabs/TabSearchProviders.h"
+#include "omnitabs/TransportCoordinator.h"
 
 #include <juce_audio_formats/juce_audio_formats.h>
 #include <juce_audio_processors/juce_audio_processors.h>
@@ -2138,7 +2144,7 @@ public:
                 "{\"schemaVersion\":2,\"lastActiveModule\":99,\"windowWidth\":50,\"windowHeight\":10}";
             expect(RecoveryJournal::writeAtomicTextFile(paths.getConfigDir().getChildFile("settings.json"), badGeom));
             const auto clamped = store.load();
-            expect(clamped.lastActiveModule >= 0 && clamped.lastActiveModule <= 7);
+            expect(clamped.lastActiveModule >= 0 && clamped.lastActiveModule <= 8);
             expect(clamped.windowWidth >= 1024);
             expect(clamped.windowHeight >= 660);
         }
@@ -2350,5 +2356,287 @@ static PracticeMetricsTests gPracticeMetricsTests;
 static SemanticVersionAndChannelTests gSemanticVersionAndChannelTests;
 static UpdateCryptoAndManifestTests gUpdateCryptoAndManifestTests;
 static UpdateSafetyGuardAndMigrationTests gUpdateSafetyGuardAndMigrationTests;
+class OmniTabsScoreImporterTests final : public juce::UnitTest
+{
+public:
+    OmniTabsScoreImporterTests() : juce::UnitTest("OmniTabsScoreImporterTests") {}
+
+    void runTest() override
+    {
+        beginTest("Allowlist extensions and MusicXML XXE / read-only import");
+        expect(omnitabs::ScoreImporter::isSupportedExtension(".gp"));
+        expect(omnitabs::ScoreImporter::isSupportedExtension("gpx"));
+        expect(omnitabs::ScoreImporter::isSupportedExtension(".gp5"));
+        expect(omnitabs::ScoreImporter::isSupportedExtension(".musicxml"));
+        expect(!omnitabs::ScoreImporter::isSupportedExtension(".exe"));
+        expect(!omnitabs::ScoreImporter::isSupportedExtension(".js"));
+
+        const auto tempRoot = juce::File::getSpecialLocation(juce::File::tempDirectory)
+                                  .getChildFile("omnitube5_test_score_imp_" + juce::Uuid().toString());
+        (void) tempRoot.createDirectory();
+        const auto managedDir = tempRoot.getChildFile("managed");
+
+        // 1. Valid minimal MusicXML with 2 parts, 2 bars, 110 BPM
+        const auto validXml = tempRoot.getChildFile("riff.musicxml");
+        const juce::String xmlContent =
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+            "<score-partwise version=\"4.0\">"
+            "<work><work-title>Copper Test Riff</work-title></work>"
+            "<identification><creator type=\"composer\">OmniTube</creator></identification>"
+            "<part-list>"
+            "<score-part id=\"P1\"><part-name>Lead Guitar</part-name></score-part>"
+            "<score-part id=\"P2\"><part-name>Bass</part-name></score-part>"
+            "</part-list>"
+            "<part id=\"P1\">"
+            "<measure number=\"1\"><direction><sound tempo=\"110\"/></direction></measure>"
+            "<measure number=\"2\"></measure>"
+            "</part>"
+            "</score-partwise>";
+        expect(validXml.replaceWithText(xmlContent));
+        const auto origHash = omnitabs::ScoreImporter::computeFileSha256Hex(validXml);
+
+        const auto res = omnitabs::ScoreImporter::importScoreFile(validXml, managedDir);
+        expect(res.ok, res.errorMessage);
+        expectEquals(res.metadata.title, juce::String("Copper Test Riff"));
+        expectEquals(res.metadata.artist, juce::String("OmniTube"));
+        expectEquals(res.metadata.barCount, 2);
+        expectWithinAbsoluteError(res.metadata.initialTempoBpm, 110.0, 0.01);
+        expectEquals(static_cast<int>(res.metadata.trackNames.size()), 2);
+        expect(res.managedScoreFile.existsAsFile());
+        // Original strictly untouched
+        expectEquals(omnitabs::ScoreImporter::computeFileSha256Hex(validXml), origHash);
+
+        // 2. XXE rejection
+        const auto xxeFile = tempRoot.getChildFile("bad_xxe.musicxml");
+        expect(xxeFile.replaceWithText("<!DOCTYPE foo [ <!ENTITY xxe SYSTEM \"file:///etc/passwd\"> ]><score-partwise/>"));
+        omnitabs::ScoreMetadata badMeta;
+        juce::String badErr;
+        expect(!omnitabs::ScoreImporter::validateScoreFile(xxeFile, badMeta, badErr));
+        expect(badErr.containsIgnoreCase("XXE"));
+
+        // 3. ZIP path traversal rejection in .gp
+        const auto badZip = tempRoot.getChildFile("evil.gp");
+        {
+            juce::ZipFile::Builder builder;
+            const auto dummy = tempRoot.getChildFile("dummy.txt");
+            (void) dummy.replaceWithText("x");
+            builder.addFile(dummy, 0, "../escape.txt");
+            if (auto out = badZip.createOutputStream())
+                builder.writeToStream(*out, nullptr);
+        }
+        expect(!omnitabs::ScoreImporter::validateScoreFile(badZip, badMeta, badErr));
+        expect(badErr.containsIgnoreCase("path traversal"));
+
+        (void) tempRoot.deleteRecursively();
+    }
+};
+
+class OmniTabsSyncMapTests final : public juce::UnitTest
+{
+public:
+    OmniTabsSyncMapTests() : juce::UnitTest("OmniTabsSyncMapTests") {}
+
+    void runTest() override
+    {
+        beginTest("Monotonicity, bidirectional interpolation, Undo/Redo, JSON & FlatSyncPoint");
+        omnitabs::SyncMap sm;
+        sm.songId = "song_demo";
+        sm.defaultTempoBpm = 120.0;
+        sm.beatsPerBar = 4;
+
+        juce::String err;
+        expect(sm.upsertPoint({ 0, 0.0, 0, 1000.0, omnitabs::SyncPointSource::manual, 1.0 }, &err));
+        expect(sm.upsertPoint({ 2, 0.0, 0, 5000.0, omnitabs::SyncPointSource::manual, 1.0 }, &err));
+        // Non-monotonic point must be rejected
+        expect(!sm.upsertPoint({ 1, 0.0, 0, 6000.0, omnitabs::SyncPointSource::manual, 1.0 }, &err));
+        // Out-of-bounds barPosition must be rejected
+        expect(!sm.upsertPoint({ 3, 1.2, 0, 7000.0, omnitabs::SyncPointSource::manual, 1.0 }, &err));
+
+        // Piecewise linear interpolation: bar 1.0 -> 3000 ms
+        expectWithinAbsoluteError(sm.barCoordinateToMediaMs(1.0), 3000.0, 0.01);
+        expectWithinAbsoluteError(sm.mediaMsToBarCoordinate(3000.0), 1.0, 0.001);
+
+        // Lead-in offset
+        sm.setLeadInOffsetMs(250.0);
+        expectWithinAbsoluteError(sm.barCoordinateToMediaMs(1.0), 3250.0, 0.01);
+        expectWithinAbsoluteError(sm.mediaMsToBarCoordinate(3250.0), 1.0, 0.001);
+
+        // Undo / Redo
+        expect(sm.canUndo());
+        expect(sm.undo());
+        expectWithinAbsoluteError(sm.leadInOffsetMs, 0.0, 0.001);
+        expect(sm.redo());
+        expectWithinAbsoluteError(sm.leadInOffsetMs, 250.0, 0.001);
+
+        // JSON roundtrip
+        const auto jsonStr = sm.toJsonString();
+        omnitabs::SyncMap restored;
+        expect(omnitabs::SyncMap::fromJsonString(jsonStr, restored, &err), err);
+        expectEquals(restored.songId, juce::String("song_demo"));
+        expectEquals(static_cast<int>(restored.getPoints().size()), 2);
+        expectWithinAbsoluteError(restored.leadInOffsetMs, 250.0, 0.001);
+
+        // alphaTab FlatSyncPoint JSON exact key check ('barOccurence')
+        const auto flatJson = restored.toAlphaTabFlatSyncPointsJson();
+        expect(flatJson.contains("\"barOccurence\""));
+        expect(flatJson.contains("\"millisecondOffset\""));
+    }
+};
+
+class OmniTabsSongLibraryTests final : public juce::UnitTest
+{
+public:
+    OmniTabsSongLibraryTests() : juce::UnitTest("OmniTabsSongLibraryTests") {}
+
+    void runTest() override
+    {
+        beginTest("Import, SHA-256 deduplication, search, favorites, SyncMap & safe remove");
+        const auto tempRoot = juce::File::getSpecialLocation(juce::File::tempDirectory)
+                                  .getChildFile("omnitube5_test_songlib_" + juce::Uuid().toString());
+        AppPaths paths(tempRoot);
+        expect(paths.ensureUserDirectoriesExist());
+
+        const auto origFile = tempRoot.getChildFile("cancion_original.musicxml");
+        expect(origFile.replaceWithText(juce::String::fromUTF8(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+            "<score-partwise version=\"4.0\">"
+            "<work><work-title>Canción Épica</work-title></work>"
+            "<identification><creator type=\"composer\">Guitarrista</creator></identification>"
+            "<part-list><score-part id=\"P1\"><part-name>Guitar</part-name></score-part></part-list>"
+            "<part id=\"P1\"><measure number=\"1\"></measure></part>"
+            "</score-partwise>")));
+
+        omnitabs::SongLibrary lib(paths);
+        omnitabs::SongLibraryEntry e1;
+        expect(lib.importAndAddScore(origFile, e1).ok);
+        expectEquals(static_cast<int>(lib.getEntries().size()), 1);
+
+        // Re-importing same file deduplicates by SHA-256
+        omnitabs::SongLibraryEntry e2;
+        expect(lib.importAndAddScore(origFile, e2).ok);
+        expectEquals(static_cast<int>(lib.getEntries().size()), 1);
+        expectEquals(e1.id, e2.id);
+
+        // Accent-insensitive search
+        expectEquals(static_cast<int>(lib.search("cancion epica").size()), 1);
+        expect(lib.toggleFavorite(e1.id));
+        expectEquals(static_cast<int>(lib.search("", true).size()), 1);
+
+        // Save/load SyncMap
+        omnitabs::SyncMap sm;
+        sm.songId = e1.id;
+        expect(sm.upsertPoint({ 0, 0.0, 0, 500.0, omnitabs::SyncPointSource::manual, 1.0 }));
+        expect(lib.saveSyncMap(sm));
+
+        // Reload library from disk
+        omnitabs::SongLibrary lib2(paths);
+        expect(lib2.load());
+        expectEquals(static_cast<int>(lib2.getEntries().size()), 1);
+        omnitabs::SyncMap loadedSm;
+        expect(lib2.loadSyncMap(e1.id, loadedSm));
+        expectEquals(static_cast<int>(loadedSm.getPoints().size()), 1);
+
+        // Safe remove deletes managed copy but NEVER deletes user original
+        expect(lib2.removeEntry(e1.id, true));
+        expect(origFile.existsAsFile());
+        expect(!juce::File(e1.managedScorePath).existsAsFile());
+
+        (void) tempRoot.deleteRecursively();
+    }
+};
+
+class OmniTabsTransportAndProvidersTests final : public juce::UnitTest
+{
+public:
+    OmniTabsTransportAndProvidersTests() : juce::UnitTest("OmniTabsTransportAndProvidersTests") {}
+
+    void runTest() override
+    {
+        beginTest("TransportCoordinator generation, A-B loop + Speed Trainer, YouTube URL parser");
+        omnitabs::SyncMap sm;
+        sm.defaultTempoBpm = 120.0; // 2000 ms per bar
+        sm.beatsPerBar = 4;
+
+        omnitabs::TransportCoordinator tc;
+        const auto gen1 = tc.beginNewSession(omnitabs::SyncClockMode::localAudioNative, 0.80);
+        tc.setState(omnitabs::TransportState::playing);
+        tc.setLoopRange({ true, 1, 2 }); // bars 1..2 -> 2000..6000 ms
+        tc.setSpeedTrainer({ true, 0.80, 1.00, 0.05, 1 });
+
+        // Stale generation must be ignored
+        double seekBack = -1.0;
+        expect(!tc.onClockTimeUpdate(gen1 - 1, 3000.0, sm, seekBack));
+
+        // Valid update triggering loop wrap at 6000 ms -> wraps to 2000 ms & bumps speed 0.80 -> 0.85
+        expect(tc.onClockTimeUpdate(gen1, 6000.0, sm, seekBack));
+        expectWithinAbsoluteError(seekBack, 2000.0, 1.0);
+        expectWithinAbsoluteError(tc.getSnapshot().playbackSpeed, 0.85, 0.001);
+
+        // Cursor freeze on buffering
+        tc.setState(omnitabs::TransportState::buffering);
+        expect(tc.getSnapshot().cursorFrozen);
+        expect(!tc.onClockTimeUpdate(gen1, 3000.0, sm, seekBack));
+
+        // Strict YouTube URL/ID parser
+        expectEquals(omnitabs::TabSearchProviders::extractYouTubeVideoId("dQw4w9WgXcQ"), juce::String("dQw4w9WgXcQ"));
+        expectEquals(omnitabs::TabSearchProviders::extractYouTubeVideoId("https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=42s"), juce::String("dQw4w9WgXcQ"));
+        expectEquals(omnitabs::TabSearchProviders::extractYouTubeVideoId("https://youtu.be/dQw4w9WgXcQ?si=abc"), juce::String("dQw4w9WgXcQ"));
+        expectEquals(omnitabs::TabSearchProviders::extractYouTubeVideoId("https://www.youtube.com/embed/dQw4w9WgXcQ"), juce::String("dQw4w9WgXcQ"));
+        expect(omnitabs::TabSearchProviders::extractYouTubeVideoId("https://evil.example.com/watch?v=dQw4w9WgXcQ").isEmpty());
+        expect(omnitabs::TabSearchProviders::extractYouTubeVideoId("short").isEmpty());
+
+        // Authorized external search links
+        const auto links = omnitabs::TabSearchProviders::buildAuthorizedExternalLinks("Master of Puppets");
+        expectEquals(static_cast<int>(links.size()), 3);
+        expect(links[0].url.startsWith("https://www.songsterr.com/"));
+    }
+};
+
+class OmniTabsLocalAlignerTests final : public juce::UnitTest
+{
+public:
+    OmniTabsLocalAlignerTests() : juce::UnitTest("OmniTabsLocalAlignerTests") {}
+
+    void runTest() override
+    {
+        beginTest("Synthetic click track onset+DTW alignment and cancellation");
+        constexpr double sr = 48000.0;
+        constexpr int totalSamples = static_cast<int>(sr * 10.0); // 10 seconds
+        std::vector<float> audio(static_cast<size_t>(totalSamples), 0.0f);
+
+        // Place sharp downbeat impulses at 500 ms + k * 2000 ms (120 BPM, 4/4)
+        for (int bar = 0; bar < 4; ++bar)
+        {
+            const int startSample = static_cast<int>((0.5 + bar * 2.0) * sr);
+            for (int n = 0; n < 480 && (startSample + n) < totalSamples; ++n)
+                audio[static_cast<size_t>(startSample + n)] = 0.8f * std::exp(-static_cast<float>(n) / 120.0f);
+        }
+
+        omnitabs::AlignmentRequest req;
+        req.barCount = 4;
+        req.nominalTempoBpm = 120.0;
+        req.beatsPerBar = 4;
+        req.anchorEveryNBars = 1;
+
+        const auto res = omnitabs::LocalAudioAligner::alignMonoSamples(audio.data(), totalSamples, sr, req);
+        expect(res.ok, res.statusMessage);
+        expectEquals(static_cast<int>(res.candidatePoints.size()), 4);
+        expectWithinAbsoluteError(res.estimatedLeadInMs, 500.0, 35.0);
+        for (size_t i = 1; i < res.candidatePoints.size(); ++i)
+            expect(res.candidatePoints[i].mediaTimeMs > res.candidatePoints[i - 1].mediaTimeMs);
+
+        // Cancellation test
+        std::atomic<bool> cancel { true };
+        const auto cancelled = omnitabs::LocalAudioAligner::alignMonoSamples(audio.data(), totalSamples, sr, req, &cancel);
+        expect(cancelled.cancelled);
+        expect(!cancelled.ok);
+    }
+};
+
 static ProlongedAudioSoakTests gProlongedAudioSoakTests;
+static OmniTabsScoreImporterTests gOmniTabsScoreImporterTests;
+static OmniTabsSyncMapTests gOmniTabsSyncMapTests;
+static OmniTabsSongLibraryTests gOmniTabsSongLibraryTests;
+static OmniTabsTransportAndProvidersTests gOmniTabsTransportAndProvidersTests;
+static OmniTabsLocalAlignerTests gOmniTabsLocalAlignerTests;
 } // namespace omnitube::tests

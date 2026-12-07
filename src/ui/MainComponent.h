@@ -11,6 +11,7 @@
 #include "ui/DesignSystem.h"
 #include "ui/MySoundsComponent.h"
 #include "ui/OmniLookAndFeel.h"
+#include "ui/OmniTabsComponent.h"
 #include "ui/OmniTuneComponent.h"
 #include "ui/PluginEditorWindow.h"
 #include "ui/PracticeComponent.h"
@@ -63,11 +64,12 @@ private:
         kModToneLab = 5,
         kModStudio = 6,
         kModSettings = 7,
-        kModCount = 8
+        kModOmniTabs = 8,
+        kModCount = 9
     };
 
     void timerCallback() override;
-    void selectModule(int index, bool persist = true);
+    void selectModule(int index, bool persist = true, bool headlessCapture = false);
     void layoutRigWorkspace();
     void layoutRigInspector();
     void openAudioSettingsDialog();
@@ -142,6 +144,7 @@ private:
     ToneLabComponent toneLabComponent;
     StudioAndTheoryComponent studioAndTheoryComponent;
     SettingsComponent settingsComponent;
+    OmniTabsComponent omniTabsComponent;
     std::array<juce::Component*, kModCount> moduleComponents {};
 
     // Rig Central Workspace controls
