@@ -97,6 +97,16 @@ add_library(omnitube_core STATIC
     src/tonelab/IntonationAndTension.cpp
     src/tonelab/GuitarProfileManager.h
     src/tonelab/GuitarProfileManager.cpp
+    src/advanced/LooperEngine.h
+    src/advanced/LooperEngine.cpp
+    src/advanced/ReampEngine.h
+    src/advanced/ReampEngine.cpp
+    src/advanced/MidiControllerManager.h
+    src/advanced/MidiControllerManager.cpp
+    src/advanced/MusicTheoryEngine.h
+    src/advanced/MusicTheoryEngine.cpp
+    src/advanced/PracticeMetricsAnalyzer.h
+    src/advanced/PracticeMetricsAnalyzer.cpp
     src/audio/AudioEngine.h
     src/audio/AudioEngine.cpp
     third_party/pitch-detector-tuner/PitchDetector.h
@@ -176,6 +186,8 @@ add_executable(OmniTube5 WIN32
     src/ui/PracticeComponent.cpp
     src/ui/ToneLabComponent.h
     src/ui/ToneLabComponent.cpp
+    src/ui/StudioAndTheoryComponent.h
+    src/ui/StudioAndTheoryComponent.cpp
     src/ui/PluginEditorWindow.h
     src/ui/PluginEditorWindow.cpp
     src/ui/SettingsComponent.h

@@ -44,6 +44,7 @@ MainComponent::MainComponent(const AppPaths& paths,
       omniTuneComponent(engine, omniTuneEngine),
       practiceComponent(paths, engine),
       toneLabComponent(paths, engine),
+      studioAndTheoryComponent(paths, engine),
       settingsComponent(paths, ampliTubeInfo)
 {
     setLookAndFeel(&lookAndFeel);
@@ -355,8 +356,47 @@ MainComponent::MainComponent(const AppPaths& paths,
     tabs.addTab("OmniTune", colors::kBackground, &omniTuneComponent, false);
     tabs.addTab(juce::String::fromUTF8("Práctica y Grabación"), colors::kBackground, &practiceComponent, false);
     tabs.addTab("Tone Lab y Guitarra", colors::kBackground, &toneLabComponent, false);
+    tabs.addTab(juce::String::fromUTF8("Estudio y Teoría"), colors::kBackground, &studioAndTheoryComponent, false);
     tabs.addTab("Ajustes", colors::kBackground, &settingsComponent, false);
     addAndMakeVisible(tabs);
+
+    // Wire MIDI controller actions to real workstation controls (§8, §20)
+    audioEngine.getMidiController().onActionTriggered = [this](advanced::MidiAction act, int sceneSlot)
+    {
+        switch (act)
+        {
+            case advanced::MidiAction::toggleMute:
+                audioEngine.setEmergencyMute(!audioEngine.isEmergencyMuted());
+                updateMuteVisualState();
+                break;
+            case advanced::MidiAction::toggleBypass:
+                audioEngine.setPluginBypassed(!audioEngine.isPluginBypassed());
+                bypassVst3Toggle.setToggleState(audioEngine.isPluginBypassed(), juce::dontSendNotification);
+                break;
+            case advanced::MidiAction::toggleMetronome:
+                audioEngine.getMetronome().setRunning(!audioEngine.getMetronome().isRunning());
+                break;
+            case advanced::MidiAction::toggleTunerMute:
+                audioEngine.setTunerMute(!audioEngine.isTunerMuteActive());
+                break;
+            case advanced::MidiAction::looperRecPlay:
+                audioEngine.getLooper().triggerRecordOrPlay();
+                break;
+            case advanced::MidiAction::looperStop:
+                audioEngine.getLooper().stop();
+                break;
+            case advanced::MidiAction::looperUndo:
+                audioEngine.getLooper().undoLastOverdub();
+                break;
+            case advanced::MidiAction::loadSceneSlot:
+            {
+                const auto scenesList = sceneManager.listScenes();
+                if (sceneSlot >= 0 && sceneSlot < static_cast<int>(scenesList.size()))
+                    handleLoadSceneById(scenesList[static_cast<size_t>(sceneSlot)].sceneId);
+                break;
+            }
+        }
+    };
 
     refreshGuitarInputSelector();
     updateMuteVisualState();
@@ -381,6 +421,7 @@ MainComponent::MainComponent(const AppPaths& paths,
 MainComponent::~MainComponent()
 {
     stopTimer();
+    audioEngine.getMidiController().onActionTriggered = nullptr;
     audioEngine.getSessionRecorder().stopRecordingIfActive();
     audioEngine.getBackingTrackPlayer().setPlaying(false);
     audioEngine.setReferenceTone(false, 440.0);
@@ -927,6 +968,7 @@ void MainComponent::timerCallback()
                                       activeSceneName,
                                       settingsData.defaultGuitarName);
     toneLabComponent.updateLiveState(latestTelemetry, tunerReading);
+    studioAndTheoryComponent.updateLiveState(latestTelemetry, tunerReading);
     settingsComponent.syncFromState(settingsData,
                                     audioEngine.getAvailableInputChannelNames(),
                                     audioEngine.getGuitarInputChannel(),

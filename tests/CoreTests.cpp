@@ -1,3 +1,8 @@
+#include "advanced/LooperEngine.h"
+#include "advanced/MidiControllerManager.h"
+#include "advanced/MusicTheoryEngine.h"
+#include "advanced/PracticeMetricsAnalyzer.h"
+#include "advanced/ReampEngine.h"
 #include "amplitube/AmpliTubeLocator.h"
 #include "amplitube/PresetBackup.h"
 #include "amplitube/Vst3PluginHost.h"
@@ -1589,6 +1594,299 @@ public:
     }
 };
 
+class LooperEngineTests final : public juce::UnitTest
+{
+public:
+    LooperEngineTests() : juce::UnitTest("Bar-Synced Looper Engine", "OmniTube") {}
+
+    void runTest() override
+    {
+        const auto tempRoot = juce::File::getSpecialLocation(juce::File::tempDirectory)
+                                  .getChildFile("OmniTube5_LooperTest_" + juce::Uuid().toString());
+        tempRoot.createDirectory();
+
+        beginTest("Record -> Play -> Overdub -> Undo restores exact pre-overdub audio and exports 24-bit WAV");
+        {
+            advanced::LooperEngine looper;
+            looper.setVolumeLinear(1.0f);
+            practice::MetronomeTelemetry metro;
+
+            constexpr int block = 256;
+            std::vector<float> bufL(block, 0.2f);
+            std::vector<float> bufR(block, 0.2f);
+
+            // 1. Start recording 1 block of 0.2f
+            looper.triggerRecordOrPlay();
+            looper.processBlock(bufL.data(), bufR.data(), block, 48000.0, metro);
+            expectEquals(static_cast<int>(looper.getTelemetry().state), static_cast<int>(advanced::LooperState::recording));
+
+            // 2. Switch to playing with silent input -> output should be 0.2f * 0.85f = 0.17f
+            looper.triggerRecordOrPlay();
+            std::fill(bufL.begin(), bufL.end(), 0.0f);
+            std::fill(bufR.begin(), bufR.end(), 0.0f);
+            looper.processBlock(bufL.data(), bufR.data(), block, 48000.0, metro);
+            expectEquals(static_cast<int>(looper.getTelemetry().state), static_cast<int>(advanced::LooperState::playing));
+            expectWithinAbsoluteError(bufL[10], 0.17f, 0.005f);
+
+            // 3. Overdub +0.3f -> loop becomes 0.5f
+            looper.triggerRecordOrPlay();
+            std::fill(bufL.begin(), bufL.end(), 0.3f);
+            std::fill(bufR.begin(), bufR.end(), 0.3f);
+            looper.processBlock(bufL.data(), bufR.data(), block, 48000.0, metro);
+            expectEquals(static_cast<int>(looper.getTelemetry().state), static_cast<int>(advanced::LooperState::overdubbing));
+            expect(looper.getTelemetry().canUndo);
+
+            // 4. Undo overdub -> restores exact 0.2f loop!
+            looper.undoLastOverdub();
+            std::fill(bufL.begin(), bufL.end(), 0.0f);
+            std::fill(bufR.begin(), bufR.end(), 0.0f);
+            looper.processBlock(bufL.data(), bufR.data(), block, 48000.0, metro);
+            expectWithinAbsoluteError(bufL[10], 0.17f, 0.005f);
+
+            // 5. Mute silences playback
+            looper.setMuted(true);
+            std::fill(bufL.begin(), bufL.end(), 0.0f);
+            std::fill(bufR.begin(), bufR.end(), 0.0f);
+            looper.processBlock(bufL.data(), bufR.data(), block, 48000.0, metro);
+            expectWithinAbsoluteError(bufL[10], 0.0f, 1.0e-6f);
+
+            // 6. Export 24-bit WAV
+            const auto outWav = tempRoot.getChildFile("loop_export.wav");
+            juce::String err;
+            expect(looper.exportLoopToWav(outWav, 48000.0, err));
+            expect(outWav.existsAsFile());
+            juce::AudioFormatManager fm;
+            fm.registerBasicFormats();
+            std::unique_ptr<juce::AudioFormatReader> rd(fm.createReaderFor(outWav));
+            expect(rd != nullptr);
+            expectEquals(static_cast<int>(rd->numChannels), 2);
+            expectEquals(static_cast<int>(rd->lengthInSamples), block);
+        }
+
+        tempRoot.deleteRecursively();
+    }
+};
+
+class ReampEngineTests final : public juce::UnitTest
+{
+public:
+    ReampEngineTests() : juce::UnitTest("Non-Destructive Offline Reamp Engine", "OmniTube") {}
+
+    void runTest() override
+    {
+        const auto tempRoot = juce::File::getSpecialLocation(juce::File::tempDirectory)
+                                  .getChildFile("OmniTube5_ReampTest_" + juce::Uuid().toString());
+        AppPaths paths(tempRoot);
+        expect(paths.ensureUserDirectoriesExist());
+
+        // Write clean 220 Hz mono DI WAV (0.25 amplitude)
+        const auto diFile = tempRoot.getChildFile("clean_di.wav");
+        {
+            std::unique_ptr<juce::OutputStream> os = std::make_unique<juce::FileOutputStream>(diFile);
+            juce::WavAudioFormat wav;
+            auto wr = wav.createWriterFor(
+                os,
+                juce::AudioFormatWriterOptions()
+                    .withSampleRate(48000.0)
+                    .withNumChannels(1)
+                    .withBitsPerSample(24)
+                    .withSampleFormat(juce::AudioFormatWriterOptions::SampleFormat::integral));
+            expect(wr != nullptr);
+            juce::AudioBuffer<float> buf(1, 4800);
+            for (int i = 0; i < 4800; ++i)
+                buf.setSample(0, i, 0.25f * static_cast<float>(std::sin(2.0 * juce::MathConstants<double>::pi * 220.0 * static_cast<double>(i) / 48000.0)));
+            expect(wr->writeFromAudioSampleBuffer(buf, 0, 4800));
+        }
+        juce::MemoryBlock origDiBytes;
+        expect(diFile.loadFileAsData(origDiBytes));
+        const auto origHash = RecoveryJournal::computeSha256Hex(origDiBytes);
+
+        beginTest("Refuses in-place overwrite and reamps DI through GainTestPlugin (2x) leaving DI untouched");
+        {
+            AudioEngine engine(paths);
+            engine.setInputGainLinear(1.0f);
+            engine.setOutputGainLinear(1.0f);
+            juce::PluginDescription desc;
+            desc.name = "ReampGain2x";
+            desc.version = "1.0.0";
+            expect(engine.loadPluginInstanceForTest(std::make_unique<GainTestPlugin>(), desc, 48000.0, 256));
+
+            juce::String err;
+            // Must refuse overwriting source DI!
+            expect(!engine.reampDiFileOffline(diFile, diFile, err));
+
+            const auto wetFile = tempRoot.getChildFile("reamped_wet.wav");
+            expect(engine.reampDiFileOffline(diFile, wetFile, err));
+            expect(wetFile.existsAsFile());
+            juce::MemoryBlock afterDiBytes;
+            expect(diFile.loadFileAsData(afterDiBytes));
+            expectEquals(RecoveryJournal::computeSha256Hex(afterDiBytes), origHash);
+
+            juce::AudioFormatManager fm;
+            fm.registerBasicFormats();
+            std::unique_ptr<juce::AudioFormatReader> rd(fm.createReaderFor(wetFile));
+            expect(rd != nullptr);
+            expectEquals(static_cast<int>(rd->numChannels), 2);
+            expectEquals(static_cast<int>(rd->lengthInSamples), 4800);
+
+            juce::AudioBuffer<float> readBuf(2, 4800);
+            expect(rd->read(&readBuf, 0, 4800, 0, true, true));
+            const auto stats = math::measureBlockMetrics(readBuf.getReadPointer(0), 4800);
+            // 0.25 * 2.0 = 0.50 peak -> RMS ~ 0.3535
+            expectWithinAbsoluteError(stats.peak, 0.50f, 0.01f);
+        }
+
+        tempRoot.deleteRecursively();
+    }
+};
+
+class MidiControllerTests final : public juce::UnitTest
+{
+public:
+    MidiControllerTests() : juce::UnitTest("MIDI Learn, Persistence & RT FIFO Forwarding", "OmniTube") {}
+
+    void runTest() override
+    {
+        const auto tempRoot = juce::File::getSpecialLocation(juce::File::tempDirectory)
+                                  .getChildFile("OmniTube5_MidiTest_" + juce::Uuid().toString());
+        AppPaths paths(tempRoot);
+        expect(paths.ensureUserDirectoriesExist());
+
+        beginTest("MIDI Learn captures CC#64, persists to JSON, dispatches callback, and drains to RT MidiBuffer");
+        {
+            advanced::MidiControllerManager midi(paths);
+            midi.dispatchSynchronouslyForTest = true;
+
+            int triggerCount = 0;
+            advanced::MidiAction lastAct = advanced::MidiAction::toggleMute;
+            midi.onActionTriggered = [&](advanced::MidiAction a, int)
+            {
+                ++triggerCount;
+                lastAct = a;
+            };
+
+            midi.armMidiLearn(advanced::MidiAction::toggleBypass);
+            expect(midi.isMidiLearnArmed());
+
+            const auto ccMsg = juce::MidiMessage::controllerEvent(1, 64, 127);
+            midi.processIncomingMidiMessage(ccMsg);
+            expect(!midi.isMidiLearnArmed());
+            expectEquals(static_cast<int>(midi.listBindings().size()), 1);
+
+            // Trigger bound CC#64
+            midi.processIncomingMidiMessage(ccMsg);
+            expectEquals(triggerCount, 1);
+            expectEquals(static_cast<int>(lastAct), static_cast<int>(advanced::MidiAction::toggleBypass));
+
+            // Drain RT MIDI FIFO -> must contain forwarded events
+            juce::MidiBuffer rtBuf;
+            midi.drainMidiToRtBuffer(rtBuf);
+            expect(!rtBuf.isEmpty());
+
+            // Verify persistence across reload
+            advanced::MidiControllerManager reloaded(paths);
+            expectEquals(static_cast<int>(reloaded.listBindings().size()), 1);
+            expectEquals(reloaded.listBindings()[0].number, 64);
+        }
+
+        tempRoot.deleteRecursively();
+    }
+};
+
+class MusicTheoryEngineTests final : public juce::UnitTest
+{
+public:
+    MusicTheoryEngineTests() : juce::UnitTest("Interactive Fretboard & Music Theory", "OmniTube") {}
+
+    void runTest() override
+    {
+        beginTest("Computes accurate notes, intervals, CAGED windows, and playable chord voicings");
+        {
+            const auto& tunings = tuner::getBuiltInTunings();
+            const auto& eStd = tunings[0]; // E2 A2 D3 G3 B3 E4
+            const auto& scales = advanced::getScaleDefinitions();
+            expect(scales.size() >= 12);
+
+            // A Minor Pentatonic (root = 9 -> A, intervals 0,3,5,7,10) in CAGED Pos 3 (frets 5-9)
+            const auto grid = advanced::computeFretboardGrid(eStd, 9, scales[3].intervals, 15, 5, 9);
+            bool foundLowA5 = false;
+            bool foundOutsideWindow = false;
+            for (const auto& n : grid)
+            {
+                if (n.stringIndex == 0 && n.fret == 5 && n.isRoot && n.isSelected && n.noteName == "A")
+                    foundLowA5 = true;
+                if (n.fret < 5 && n.isSelected)
+                    foundOutsideWindow = true;
+            }
+            expect(foundLowA5);
+            expect(!foundOutsideWindow);
+
+            // Valid playable C Major chord voicings
+            const auto& chords = advanced::getChordDefinitions();
+            const auto voicings = advanced::generateValidChordVoicings(eStd, 0, chords[0]);
+            expect(!voicings.empty());
+            for (const auto& v : voicings)
+            {
+                expect(v.playable);
+                expect(v.maxFret - v.minFret <= 4);
+            }
+        }
+    }
+};
+
+class PracticeMetricsTests final : public juce::UnitTest
+{
+public:
+    PracticeMetricsTests() : juce::UnitTest("Bend/Vibrato & Rhythmic Timing Metrics", "OmniTube") {}
+
+    void runTest() override
+    {
+        beginTest("Measures +200 ct whole-step bend and 5.5 Hz vibrato accurately");
+        {
+            const double baseHz = 440.0;
+            const double dt = 1.0 / 60.0;
+            std::vector<double> contour;
+            for (int i = 0; i < 90; ++i)
+            {
+                const double t = static_cast<double>(i) * dt;
+                double cents = (i < 20) ? (200.0 * static_cast<double>(i) / 20.0)
+                                        : (200.0 + 25.0 * std::sin(2.0 * juce::MathConstants<double>::pi * 5.5 * t));
+                contour.push_back(baseHz * std::pow(2.0, cents / 1200.0));
+            }
+            const auto bv = advanced::analyzeBendAndVibrato(contour, baseHz, 200.0, dt);
+            expect(bv.valid);
+            expectWithinAbsoluteError(bv.peakBendCents, 225.0, 5.0);
+            expectWithinAbsoluteError(bv.vibratoDepthCents, 50.0, 5.0);
+            expectWithinAbsoluteError(bv.vibratoRateHz, 5.5, 1.0);
+        }
+
+        beginTest("Detects +15 ms dragging tendency on rhythmic onsets and marks silence unreliable");
+        {
+            constexpr double sr = 48000.0;
+            constexpr int total = 48000 * 3; // 3 s @ 120 BPM (beats at 0.0, 0.5, 1.0, 1.5, 2.0, 2.5 s)
+            std::vector<float> sig(static_cast<size_t>(total), 0.0f);
+
+            // Place 5 sharp pluck bursts +15 ms late
+            for (int b = 1; b <= 5; ++b)
+            {
+                const int start = static_cast<int>((0.5 * b + 0.015) * sr);
+                for (int k = 0; k < 2400 && (start + k) < total; ++k)
+                    sig[static_cast<size_t>(start + k)] = 0.6f * static_cast<float>(std::exp(-static_cast<double>(k) / 800.0));
+            }
+            const auto r = advanced::analyzeRhythmicTiming(sig.data(), total, sr, 120.0, 0.0);
+            expect(r.reliable);
+            expectEquals(r.detectedOnsets, 5);
+            expectEquals(r.tendency, juce::String("Retrasado"));
+            expectWithinAbsoluteError(r.meanOffsetMs, 15.0, 6.0);
+
+            // Silence must NOT invent a timing score
+            std::vector<float> silence(48000, 0.0f);
+            const auto rSil = advanced::analyzeRhythmicTiming(silence.data(), 48000, sr, 120.0, 0.0);
+            expect(!rSil.reliable);
+        }
+    }
+};
+
 static AudioMathTests gAudioMathTests;
 static RecoveryJournalTests gRecoveryJournalTests;
 static AmpliTubeLocatorTests gAmpliTubeLocatorTests;
@@ -1607,4 +1905,9 @@ static PracticeSessionTrackerTests gPracticeSessionTrackerTests;
 static ToneLabFftAndNoiseTests gToneLabFftAndNoiseTests;
 static IntonationAndTensionTests gIntonationAndTensionTests;
 static GuitarProfileManagerTests gGuitarProfileManagerTests;
+static LooperEngineTests gLooperEngineTests;
+static ReampEngineTests gReampEngineTests;
+static MidiControllerTests gMidiControllerTests;
+static MusicTheoryEngineTests gMusicTheoryEngineTests;
+static PracticeMetricsTests gPracticeMetricsTests;
 } // namespace omnitube::tests

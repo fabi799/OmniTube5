@@ -51,3 +51,11 @@ Todos los cambios relevantes del proyecto se registran aquí siguiendo [Semantic
   - `IntonationAndTension`: asistente guiado de quintaje en traste 12 (armónico vs pulsada, recomendación direccional sin inventar vueltas de tornillo) y calculadora física aproximada de tensión por ecuación de Mersenne.
   - `GuitarProfileManager` y pestaña operativa **«Tone Lab y Guitarra»** (`ToneLabComponent`): perfiles independientes de guitarra con precarga honesta únicamente de datos conocidos de `Squier Affinity Stratocaster HSS` e historial de mantenimiento con mediciones manuales claramente etiquetadas.
   - 40/40 suites automatizadas en verde (Debug `0.88 s`, Release `0.48 s`), arranque GUI real verificado, `dist/stable/OmniTube5.exe`, paquete portable ZIP y regresión `OmniTube5Vst3Probe` (`deltaRMS = 0.00 dB`).
+
+- **Fase 8 (`OMNI-080` — Looper, Reamping, MIDI, Mástil/Teoría y Expresión) (2026-12-07)**:
+  - `LooperEngine`: looper estéreo preasignado sin asignaciones RT (`Record`, `Play`, `Overdub`, `Stop`, `Undo`, `Clear`, `Mute`, sincronización al compás y exportación WAV 24-bit).
+  - `ReampEngine` + `AudioEngine::reampDiFileOffline`: reamping offline no destructivo de tomas DI a través de AmpliTube 5 VST3 conservando siempre intacto el DI original.
+  - `MidiControllerManager`: detección de entradas MIDI reales, `MIDI Learn` (CC/PC) con persistencia JSON, acciones del workstation (Mute, Bypass, Metrónomo, Looper, Escenas) y reenvío MIDI lock-free hacia AmpliTube 5 VST3.
+  - `MusicTheoryEngine` + `StudioAndTheoryComponent` (8.ª pestaña **«Estudio y Teoría»**): mástil interactivo diestro/zurdo adaptado a cualquier afinación, 12 escalas/modos, 10 acordes/arpegios, CAGED, generador/validador de digitaciones e inversiones, favoritos y tono de referencia auditivo seguro.
+  - `PracticeMetricsAnalyzer`: análisis cuantitativo de bends/vibrato y precisión rítmica con calibración de latencia.
+  - 46/46 suites automatizadas en verde (Debug `1.21 s`, Release `0.61 s`), arranque GUI real verificado, `dist/stable/OmniTube5.exe`, paquete portable ZIP y regresión `OmniTube5Vst3Probe` (`deltaRMS = 0.00 dB`).

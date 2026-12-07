@@ -90,3 +90,15 @@ Registro real de comprobaciones, compilaciones y pruebas ejecutadas. Ningún res
 - **Paquete portable**: `dist/development/OmniTube5-0.1.0-dev-win-x64-portable.zip` (SHA-256 `202533a5cfccdfdc0765aa4bc9510d9687e525e08281bb18ecd30cda319e961f`).
 - **Regresión VST3 real (`OmniTube5Vst3Probe.exe`)**: **PASS** (`deltaRMS = 0.00 dB`).
 - **Arranque real GUI**: `build\Debug\OmniTube5.exe` y `dist\stable\OmniTube5.exe` -> **PASS** (`GUI OK`, `Responding=True`).
+
+### Fase 8 (`OMNI-080` — Looper, Reamping, MIDI, Mástil/Teoría y Expresión) (2026-12-07)
+- **Debug WASAPI + Tests**: **PASS** (**46/46 suites, 0 fallos, `1.21 s`**):
+  - `LooperEngineTests`: Record -> Play -> Overdub -> Undo exacto, Mute, exportación WAV 24-bit legible.
+  - `ReampEngineTests`: bloqueo de sobrescritura in-place, reamping DI 220 Hz a través de `GainTestPlugin` (2x) con pico exacto `0.50` (+6.02 dB) y SHA-256 del DI original 100 % intacto.
+  - `MidiControllerTests`: MIDI Learn CC#64, persistencia JSON, disparo de callback y drenaje lock-free hacia `juce::MidiBuffer`.
+  - `MusicTheoryEngineTests`: notas/intervalos exactos en E Standard, ventana CAGED y digitaciones validadas con apertura <= 4 trastes.
+  - `PracticeMetricsTests`: bend +200 ct + vibrato 5.5 Hz y detección de tendencia «Retrasado» (+15 ms) + rechazo de silencio como no fiable.
+- **Release ASIO (`-PromoteStable`) + Tests**: **PASS** (**46/46 suites, 0 fallos, `0.61 s`**).
+- **Paquete portable**: `dist/development/OmniTube5-0.1.0-dev-win-x64-portable.zip` (SHA-256 `e296291bb1f32695e725bf51082e8c9ead7a2ea5672a7005decd579b03b2f854`).
+- **Regresión VST3 real (`OmniTube5Vst3Probe.exe`)**: **PASS** (`deltaRMS = 0.00 dB`).
+- **Arranque real GUI**: `build\Debug\OmniTube5.exe` y `dist\stable\OmniTube5.exe` -> **PASS** (`GUI OK`, `Responding=True`).

@@ -1,4 +1,5 @@
 #include "audio/AudioEngine.h"
+#include "advanced/ReampEngine.h"
 #include "core/AudioMath.h"
 
 #include <algorithm>
@@ -7,7 +8,8 @@
 namespace omnitube
 {
 AudioEngine::AudioEngine(const AppPaths& paths)
-    : sessionRecorder(paths)
+    : sessionRecorder(paths),
+      midiController(paths)
 {
     pluginHost.setPlayHead(&hostPlayHead);
     prepareInternalBuffers(currentSampleRate, currentBlockSize);
@@ -232,6 +234,7 @@ juce::String AudioEngine::initialiseDefaultDevice(int preferredGuitarChannel)
 
 void AudioEngine::shutdown()
 {
+    midiController.closeMidiInput();
     sessionRecorder.stopRecordingIfActive();
     backingTrackPlayer.setPlaying(false);
     if (callbackRegistered)
@@ -259,6 +262,29 @@ void AudioEngine::unloadBackingTrack()
     {
         backingTrackPlayer.unload();
     });
+}
+
+bool AudioEngine::reampDiFileOffline(const juce::File& sourceDiWav,
+                                     const juce::File& destWetWav,
+                                     juce::String& outError)
+{
+    if (!pluginHost.isLoaded() || pluginHost.getRawInstance() == nullptr)
+    {
+        outError = juce::String::fromUTF8("Carga primero AmpliTube 5 VST3 (y tu escena) antes de reampear.");
+        return false;
+    }
+
+    bool ok = false;
+    withAudioCallbackPaused([&]
+    {
+        ok = advanced::reampDiFileThroughPlugin(sourceDiWav,
+                                                destWetWav,
+                                                *pluginHost.getRawInstance(),
+                                                targetInputGain.load(std::memory_order_relaxed),
+                                                targetOutputGain.load(std::memory_order_relaxed),
+                                                outError);
+    });
+    return ok;
 }
 
 void AudioEngine::suspendForExternalApp()
@@ -669,6 +695,7 @@ void AudioEngine::processAudioBlockInternal(const float* diChannel,
     if (runPlugin)
     {
         pluginMidiBuffer.clear();
+        midiController.drainMidiToRtBuffer(pluginMidiBuffer);
         const int activeCh = std::min(bufChannels,
                                       std::max({ 2,
                                                  pluginHost.getTotalNumInputChannels(),
@@ -747,8 +774,12 @@ void AudioEngine::processAudioBlockInternal(const float* diChannel,
     }
     wetRingWriteCount.store(wetPos, std::memory_order_release);
 
-    // 4b. Lock-free capture of clean DI (mono) + clean Wet guitar (stereo) BEFORE metronome & backing track
+    // 4b. Lock-free capture of clean DI (mono) + clean Wet guitar (stereo) BEFORE looper/metronome/backing track
     sessionRecorder.pushAudioFromRtThread(diChannel, outLeft, outRight, safeSamples);
+
+    // 4c. Bar-synced stereo Looper (records clean Wet guitar, mixes playback post-VST3 outside DI ring)
+    if (!emergencyMuted.load(std::memory_order_relaxed))
+        looperEngine.processBlock(outLeft, outRight, safeSamples, currentSampleRate, metroTel);
 
     // 5. Mix sample-clock metronome & backing track strictly AFTER AmpliTube VST3 & DI/Wet capture
     //    (gated only by emergencyMute so guitarist can hear click/track while practicing)

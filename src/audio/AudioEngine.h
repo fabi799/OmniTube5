@@ -1,5 +1,7 @@
 #pragma once
 
+#include "advanced/LooperEngine.h"
+#include "advanced/MidiControllerManager.h"
 #include "amplitube/Vst3PluginHost.h"
 #include "core/AppPaths.h"
 #include "practice/BackingTrackPlayer.h"
@@ -147,6 +149,14 @@ public:
     [[nodiscard]] practice::SessionRecorder& getSessionRecorder() noexcept { return sessionRecorder; }
     [[nodiscard]] practice::RecorderTelemetry getRecorderTelemetry() const { return sessionRecorder.getTelemetry(); }
 
+    // Bar-synced stereo Looper, non-destructive offline Reamping, and MIDI controller (§8, §14, §20)
+    [[nodiscard]] advanced::LooperEngine& getLooper() noexcept { return looperEngine; }
+    [[nodiscard]] advanced::LooperTelemetry getLooperTelemetry() const noexcept { return looperEngine.getTelemetry(); }
+    [[nodiscard]] advanced::MidiControllerManager& getMidiController() noexcept { return midiController; }
+    [[nodiscard]] bool reampDiFileOffline(const juce::File& sourceDiWav,
+                                          const juce::File& destWetWav,
+                                          juce::String& outError);
+
     [[nodiscard]] AudioTelemetrySnapshot getTelemetrySnapshot() const;
     [[nodiscard]] juce::AudioDeviceManager& getDeviceManager() noexcept { return deviceManager; }
 
@@ -216,6 +226,8 @@ private:
     practice::MetronomeEngine metronomeEngine;
     practice::BackingTrackPlayer backingTrackPlayer;
     practice::SessionRecorder sessionRecorder;
+    advanced::LooperEngine looperEngine;
+    advanced::MidiControllerManager midiController;
     std::int64_t transportSampleCounter = 0;
 
     // Guitar input channel selection (hardware channel index -> active callback slot)
