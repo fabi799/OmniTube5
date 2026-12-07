@@ -108,8 +108,9 @@ public:
     void setReferenceTone(bool enabled, double frequencyHz, float gainLinear = 0.08f) noexcept;
     [[nodiscard]] bool isReferenceToneEnabled() const noexcept;
 
-    // Wait-free read of the most recent raw clean DI samples for OmniTune / analysis (never blocks RT audio)
+    // Wait-free read of the most recent raw clean DI or clean Wet samples (never blocks RT audio)
     [[nodiscard]] bool copyRecentDiSamples(float* destBuffer, int numSamples, double& outSampleRate) const noexcept;
+    [[nodiscard]] bool copyRecentWetSamples(float* destBuffer, int numSamples, double& outSampleRate) const noexcept;
 
     void setInputGainLinear(float gain) noexcept;
     [[nodiscard]] float getInputGainLinear() const noexcept;
@@ -246,10 +247,12 @@ private:
     double referenceTonePhase = 0.0;
     juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> smoothedRefToneGain;
 
-    // Wait-free DI ring buffer (power-of-two capacity, single producer RT thread -> single reader UI/Tuner)
+    // Wait-free DI & Wet ring buffers (power-of-two capacity, single producer RT thread -> UI/Tuner/ToneLab)
     static constexpr size_t kDiRingCapacity = 65536;
     std::array<float, kDiRingCapacity> diRingBuffer {};
     std::atomic<std::uint64_t> diRingWriteCount { 0 };
+    std::array<float, kDiRingCapacity> wetRingBuffer {};
+    std::atomic<std::uint64_t> wetRingWriteCount { 0 };
     std::atomic<double> atomicSampleRate { 48000.0 };
 
     // Audio-thread-only smoothers (prepared outside callback, zero allocations in RT path)

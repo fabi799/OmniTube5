@@ -14,6 +14,7 @@
 #include "ui/PluginEditorWindow.h"
 #include "ui/PracticeComponent.h"
 #include "ui/SettingsComponent.h"
+#include "ui/ToneLabComponent.h"
 
 #include <juce_audio_utils/juce_audio_utils.h>
 #include <juce_gui_basics/juce_gui_basics.h>
@@ -104,6 +105,7 @@ private:
     tuner::OmniTuneEngine omniTuneEngine;
     OmniTuneComponent omniTuneComponent;
     PracticeComponent practiceComponent;
+    ToneLabComponent toneLabComponent;
     SettingsComponent settingsComponent;
 
     // Tab 1 (Rig / AmpliTube) controls

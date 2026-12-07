@@ -44,3 +44,10 @@ Todos los cambios relevantes del proyecto se registran aquí siguiendo [Semantic
   - `SessionRecorder`: grabación lock-free simultánea de DI limpio (mono) y Wet de AmpliTube (estéreo) en WAV 24-bit PCM o 32-bit Float con escritura en hilo de fondo, marcadores y cierre seguro sin pérdida de datos.
   - `PracticeSessionTracker` y pestaña operativa **«Práctica y Grabación»** (`PracticeComponent`).
   - 33/33 suites automatizadas en verde (Debug `1.01 s`, Release `0.40 s`), arranque real GUI verificado, `dist/stable/OmniTube5.exe`, paquete portable ZIP y regresión `OmniTube5Vst3Probe` (`deltaRMS = 0.00 dB`).
+
+- **Fase 7 (`OMNI-070` — Tone Lab, Quintaje, Tensión y Gestión de Guitarras) (2026-12-07)**:
+  - `AudioEngine`: añadido `wetRingBuffer` lock-free (65536 muestras) y `copyRecentWetSamples(...)` para comparación en vivo DI vs Wet sin fuga de metrónomo ni backing track.
+  - `ToneLabAnalyzer`: FFT radix-2 calibrado a 0 dBFS (1024/2048/4096/8192, ventanas Hann y Blackman-Harris), espectrograma, osciloscopio disparado con congelación, análisis de ruido y armónicos de red 50 Hz, analizador de sustain T20/T40 (sin fabricar T40 en ruido alto) y comparador de pastillas HSS con superposición e igualación RMS.
+  - `IntonationAndTension`: asistente guiado de quintaje en traste 12 (armónico vs pulsada, recomendación direccional sin inventar vueltas de tornillo) y calculadora física aproximada de tensión por ecuación de Mersenne.
+  - `GuitarProfileManager` y pestaña operativa **«Tone Lab y Guitarra»** (`ToneLabComponent`): perfiles independientes de guitarra con precarga honesta únicamente de datos conocidos de `Squier Affinity Stratocaster HSS` e historial de mantenimiento con mediciones manuales claramente etiquetadas.
+  - 40/40 suites automatizadas en verde (Debug `0.88 s`, Release `0.48 s`), arranque GUI real verificado, `dist/stable/OmniTube5.exe`, paquete portable ZIP y regresión `OmniTube5Vst3Probe` (`deltaRMS = 0.00 dB`).

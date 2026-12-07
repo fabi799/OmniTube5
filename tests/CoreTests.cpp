@@ -8,6 +8,9 @@
 #include "core/RecoveryJournal.h"
 #include "practice/PracticeSessionTracker.h"
 #include "scenes/SceneManager.h"
+#include "tonelab/GuitarProfileManager.h"
+#include "tonelab/IntonationAndTension.h"
+#include "tonelab/ToneLabAnalyzer.h"
 #include "tuner/OmniTuneEngine.h"
 #include "tuner/TuningDefinitions.h"
 
@@ -1396,6 +1399,196 @@ public:
     }
 };
 
+class ToneLabFftAndNoiseTests final : public juce::UnitTest
+{
+public:
+    ToneLabFftAndNoiseTests() : juce::UnitTest("Tone Lab FFT, Noise, Sustain & Wet Ring", "OmniTube") {}
+
+    void runTest() override
+    {
+        beginTest("Hann & Blackman-Harris FFT achieve calibrated 0 dBFS peak on full-scale bin-aligned 1 kHz sine");
+        {
+            constexpr double sr = 48000.0;
+            constexpr int n = 4096;
+            // Exact bin 85 -> 996.09375 Hz
+            const double binFreq = 85.0 * sr / static_cast<double>(n);
+            std::vector<float> sig(n);
+            for (int i = 0; i < n; ++i)
+                sig[static_cast<size_t>(i)] = static_cast<float>(std::sin(2.0 * juce::MathConstants<double>::pi * binFreq * static_cast<double>(i) / sr));
+
+            const auto hann = tonelab::computeSpectrum(sig.data(), n, sr, n, tonelab::WindowType::hann);
+            expectWithinAbsoluteError(hann.peakFrequencyHz, binFreq, 1.0);
+            expectWithinAbsoluteError(hann.peakMagnitudeDb, 0.0f, 0.25f);
+            expectWithinAbsoluteError(hann.spectralCentroidHz, binFreq, 15.0);
+
+            const auto bh = tonelab::computeSpectrum(sig.data(), n, sr, n, tonelab::WindowType::blackmanHarris);
+            expectWithinAbsoluteError(bh.peakFrequencyHz, binFreq, 1.0);
+            expectWithinAbsoluteError(bh.peakMagnitudeDb, 0.0f, 0.25f);
+        }
+
+        beginTest("Noise analyzer detects 50 Hz mains hum and 100/150 Hz harmonics above noise floor");
+        {
+            constexpr double sr = 48000.0;
+            constexpr int n = 4096;
+            std::vector<float> sig(n);
+            for (int i = 0; i < n; ++i)
+            {
+                const double t = static_cast<double>(i) / sr;
+                sig[static_cast<size_t>(i)] =
+                    0.05f * static_cast<float>(std::sin(2.0 * juce::MathConstants<double>::pi * 50.0 * t))
+                  + 0.02f * static_cast<float>(std::sin(2.0 * juce::MathConstants<double>::pi * 100.0 * t))
+                  + 0.01f * static_cast<float>(std::sin(2.0 * juce::MathConstants<double>::pi * 150.0 * t));
+            }
+            const auto spec = tonelab::computeSpectrum(sig.data(), n, sr, n, tonelab::WindowType::hann);
+            const auto noise = tonelab::analyzeNoiseFloor(spec);
+            expect(noise.hum50HzDb > -30.0f);
+            expect(noise.hum100HzDb > -38.0f);
+            expect(noise.hum150HzDb > -44.0f);
+            expect(noise.hum50HzDb > noise.broadbandFloorDbfs + 30.0f);
+            expect(noise.disclaimer.isNotEmpty());
+        }
+
+        beginTest("Sustain analyzer measures T20/T40 on clean decay and refuses to fabricate T40 in high noise");
+        {
+            constexpr double sr = 48000.0;
+            constexpr int total = 48000 * 3; // 3 seconds
+            // Clean exponential decay: e^(-t / 0.4343) drops 20 dB per 1.0 s (10^-1 = e^-2.302585 -> tau = 1/2.302585 = 0.4343 s)
+            std::vector<float> cleanDecay(static_cast<size_t>(total), 0.0f);
+            for (int i = 4800; i < total; ++i)
+            {
+                const double t = static_cast<double>(i - 4800) / sr;
+                const float env = static_cast<float>(std::exp(-2.302585 * t));
+                cleanDecay[static_cast<size_t>(i)] = 0.8f * env * static_cast<float>(std::sin(2.0 * juce::MathConstants<double>::pi * 220.0 * t));
+            }
+            const auto cleanRes = tonelab::analyzeSustain(cleanDecay.data(), total, sr);
+            expect(cleanRes.attackDetected);
+            expect(cleanRes.hasMinus20Db);
+            expect(cleanRes.hasMinus40Db);
+            expectWithinAbsoluteError(cleanRes.timeToMinus20DbSec, 1.0, 0.12);
+            expectWithinAbsoluteError(cleanRes.timeToMinus40DbSec, 2.0, 0.15);
+
+            // High-noise floor (~ -26 dBFS): T40 MUST NOT be fabricated!
+            std::mt19937 rng(42);
+            std::uniform_real_distribution<float> dist(-0.08f, 0.08f);
+            std::vector<float> noisyDecay = cleanDecay;
+            for (float& s : noisyDecay)
+                s += dist(rng);
+            const auto noisyRes = tonelab::analyzeSustain(noisyDecay.data(), total, sr);
+            expect(!noisyRes.hasMinus40Db);
+        }
+
+        beginTest("AudioEngine copyRecentWetSamples captures clean Wet (+6 dB vs DI) with zero metronome bleed");
+        {
+            AudioEngine engine;
+            engine.setEmergencyMute(false);
+            engine.setInputGainLinear(1.0f);
+            engine.setOutputGainLinear(1.0f);
+            engine.getMetronome().setBpm(120.0);
+            engine.getMetronome().setVolumeLinear(0.9f);
+            engine.getMetronome().setRunning(true);
+
+            juce::PluginDescription desc;
+            desc.name = "WetGain2x";
+            desc.version = "1.0.0";
+            expect(engine.loadPluginInstanceForTest(std::make_unique<GainTestPlugin>(), desc, 48000.0, 256));
+
+            std::vector<float> di(256);
+            std::vector<float> outL(256);
+            std::vector<float> outR(256);
+            for (int b = 0; b < 32; ++b)
+            {
+                for (int i = 0; i < 256; ++i)
+                    di[static_cast<size_t>(i)] = 0.2f * static_cast<float>(std::sin(2.0 * juce::MathConstants<double>::pi * 440.0 * static_cast<double>(b * 256 + i) / 48000.0));
+                engine.processSyntheticBlockForTest(di.data(), outL.data(), outR.data(), 256);
+            }
+
+            std::vector<float> diBuf(4096), wetBuf(4096);
+            double srDi = 0.0, srWet = 0.0;
+            expect(engine.copyRecentDiSamples(diBuf.data(), 4096, srDi));
+            expect(engine.copyRecentWetSamples(wetBuf.data(), 4096, srWet));
+
+            const auto diM = math::measureBlockMetrics(diBuf.data(), 4096);
+            const auto wetM = math::measureBlockMetrics(wetBuf.data(), 4096);
+            const double diffDb = math::linearToDbfs(wetM.rms) - math::linearToDbfs(diM.rms);
+            expectWithinAbsoluteError(diffDb, 6.02, 0.25);
+        }
+    }
+};
+
+class IntonationAndTensionTests final : public juce::UnitTest
+{
+public:
+    IntonationAndTensionTests() : juce::UnitTest("Intonation Assistant & String Tension", "OmniTube") {}
+
+    void runTest() override
+    {
+        beginTest("Intonation evaluates sharp, flat, and in-tune directions without inventing turn counts");
+        {
+            const auto sharp = tonelab::evaluateIntonation("6a E2", 82.41, 164.81, 166.0, 1.5);
+            expectEquals(sharp.directionCode, juce::String("lengthen"));
+            expect(sharp.deviationCents > 10.0);
+            expect(!sharp.recommendation.containsIgnoreCase("vueltas"));
+
+            const auto flat = tonelab::evaluateIntonation("6a E2", 82.41, 164.81, 163.5, 1.5);
+            expectEquals(flat.directionCode, juce::String("shorten"));
+            expect(flat.deviationCents < -10.0);
+
+            const auto ok = tonelab::evaluateIntonation("6a E2", 82.41, 164.81, 164.88, 1.5);
+            expectEquals(ok.directionCode, juce::String("ok"));
+        }
+
+        beginTest("Physical Mersenne string tension yields realistic values and scales with scale length");
+        {
+            const auto& tunings = tuner::getBuiltInTunings();
+            const auto t255 = tonelab::computeStandardSetTension("9-42", 25.5, tunings[0]);
+            const auto t2475 = tonelab::computeStandardSetTension("9-42", 24.75, tunings[0]);
+            const auto t1046 = tonelab::computeStandardSetTension("10-46", 25.5, tunings[0]);
+
+            expectEquals(static_cast<int>(t255.strings.size()), 6);
+            expect(t255.totalTensionKg > 32.0 && t255.totalTensionKg < 46.0);
+            expect(t2475.totalTensionKg < t255.totalTensionKg);
+            expect(t1046.totalTensionKg > t255.totalTensionKg);
+        }
+    }
+};
+
+class GuitarProfileManagerTests final : public juce::UnitTest
+{
+public:
+    GuitarProfileManagerTests() : juce::UnitTest("Guitar Profile & Maintenance Manager", "OmniTube") {}
+
+    void runTest() override
+    {
+        const auto tempRoot = juce::File::getSpecialLocation(juce::File::tempDirectory)
+                                  .getChildFile("OmniTube5_GuitarProfileTest_" + juce::Uuid().toString());
+        AppPaths paths(tempRoot);
+        expect(paths.ensureUserDirectoriesExist());
+
+        beginTest("Seeds initial Squier Affinity Stratocaster HSS with known fields only and persists maintenance");
+        {
+            tonelab::GuitarProfileManager mgr(paths);
+            const auto initial = mgr.listProfiles();
+            expectEquals(static_cast<int>(initial.size()), 1);
+            expectEquals(initial[0].brand, juce::String("Squier"));
+            expectEquals(initial[0].model, juce::String("Affinity Stratocaster HSS"));
+            expectEquals(initial[0].pickups, juce::String("HSS"));
+            expect(initial[0].year.isEmpty());         // Unknown year must NOT be fabricated!
+            expect(initial[0].serialNumber.isEmpty()); // Unknown serial must NOT be fabricated!
+
+            tonelab::MaintenanceLogEntry entry;
+            entry.category = "Cambio de cuerdas";
+            entry.description = "Juego 9-42 nuevo";
+            expect(mgr.addMaintenanceEntry(initial[0].profileId, entry));
+
+            const auto reloaded = mgr.listProfiles();
+            expectEquals(static_cast<int>(reloaded[0].maintenanceHistory.size()), 1);
+            expectEquals(reloaded[0].maintenanceHistory[0].category, juce::String("Cambio de cuerdas"));
+        }
+
+        tempRoot.deleteRecursively();
+    }
+};
+
 static AudioMathTests gAudioMathTests;
 static RecoveryJournalTests gRecoveryJournalTests;
 static AmpliTubeLocatorTests gAmpliTubeLocatorTests;
@@ -1411,4 +1604,7 @@ static SpeedTrainerAndPlayHeadTests gSpeedTrainerAndPlayHeadTests;
 static BackingTrackPlayerTests gBackingTrackPlayerTests;
 static SessionRecorderTests gSessionRecorderTests;
 static PracticeSessionTrackerTests gPracticeSessionTrackerTests;
+static ToneLabFftAndNoiseTests gToneLabFftAndNoiseTests;
+static IntonationAndTensionTests gIntonationAndTensionTests;
+static GuitarProfileManagerTests gGuitarProfileManagerTests;
 } // namespace omnitube::tests

@@ -411,6 +411,26 @@ bool AudioEngine::copyRecentDiSamples(float* destBuffer, int numSamples, double&
     return true;
 }
 
+bool AudioEngine::copyRecentWetSamples(float* destBuffer, int numSamples, double& outSampleRate) const noexcept
+{
+    outSampleRate = atomicSampleRate.load(std::memory_order_relaxed);
+    if (destBuffer == nullptr || numSamples <= 0 || static_cast<size_t>(numSamples) > kDiRingCapacity)
+        return false;
+
+    const std::uint64_t written = wetRingWriteCount.load(std::memory_order_acquire);
+    if (written < static_cast<std::uint64_t>(numSamples))
+        return false;
+
+    const std::uint64_t startPos = written - static_cast<std::uint64_t>(numSamples);
+    for (int i = 0; i < numSamples; ++i)
+    {
+        const size_t idx = static_cast<size_t>((startPos + static_cast<std::uint64_t>(i)) & (kDiRingCapacity - 1));
+        destBuffer[i] = wetRingBuffer[idx];
+    }
+
+    return true;
+}
+
 void AudioEngine::setInputGainLinear(float gain) noexcept
 {
     targetInputGain.store(std::clamp(gain, 0.0f, 4.0f), std::memory_order_relaxed);
@@ -676,6 +696,7 @@ void AudioEngine::processAudioBlockInternal(const float* diChannel,
         ? (2.0 * juce::MathConstants<double>::pi * refFreq / currentSampleRate)
         : 0.0;
 
+    std::uint64_t wetPos = wetRingWriteCount.load(std::memory_order_relaxed);
     for (int i = 0; i < safeSamples; ++i)
     {
         const float scale = smoothedOutputGain.getNextValue() * smoothedMuteGain.getNextValue();
@@ -719,7 +740,12 @@ void AudioEngine::processAudioBlockInternal(const float* diChannel,
             outLeft[i] = l;
         if (outRight != nullptr)
             outRight[i] = r;
+
+        // Capture clean mono Wet guitar (pre-metronome, pre-backing-track) for Tone Lab DI vs Wet FFT
+        wetRingBuffer[static_cast<size_t>(wetPos & (kDiRingCapacity - 1))] = 0.5f * (l + r);
+        ++wetPos;
     }
+    wetRingWriteCount.store(wetPos, std::memory_order_release);
 
     // 4b. Lock-free capture of clean DI (mono) + clean Wet guitar (stereo) BEFORE metronome & backing track
     sessionRecorder.pushAudioFromRtThread(diChannel, outLeft, outRight, safeSamples);

@@ -43,6 +43,7 @@ MainComponent::MainComponent(const AppPaths& paths,
       mySoundsComponent(paths, scenes, ampliTubeInfo.presetsDirectory),
       omniTuneComponent(engine, omniTuneEngine),
       practiceComponent(paths, engine),
+      toneLabComponent(paths, engine),
       settingsComponent(paths, ampliTubeInfo)
 {
     setLookAndFeel(&lookAndFeel);
@@ -353,6 +354,7 @@ MainComponent::MainComponent(const AppPaths& paths,
     tabs.addTab("Mis sonidos", colors::kBackground, &mySoundsComponent, false);
     tabs.addTab("OmniTune", colors::kBackground, &omniTuneComponent, false);
     tabs.addTab(juce::String::fromUTF8("Práctica y Grabación"), colors::kBackground, &practiceComponent, false);
+    tabs.addTab("Tone Lab y Guitarra", colors::kBackground, &toneLabComponent, false);
     tabs.addTab("Ajustes", colors::kBackground, &settingsComponent, false);
     addAndMakeVisible(tabs);
 
@@ -924,6 +926,7 @@ void MainComponent::timerCallback()
                                       settingsData.lastUsedSceneId,
                                       activeSceneName,
                                       settingsData.defaultGuitarName);
+    toneLabComponent.updateLiveState(latestTelemetry, tunerReading);
     settingsComponent.syncFromState(settingsData,
                                     audioEngine.getAvailableInputChannelNames(),
                                     audioEngine.getGuitarInputChannel(),

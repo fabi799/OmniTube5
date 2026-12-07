@@ -80,3 +80,13 @@ Registro real de comprobaciones, compilaciones y pruebas ejecutadas. Ningún res
 - **Paquete portable**: `dist/development/OmniTube5-0.1.0-dev-win-x64-portable.zip` (SHA-256 `37aeee29b0a308ce23ea302b2cba74e4d871eba578fc179cd2724d82d63a7d4f`).
 - **Regresión VST3 real (`OmniTube5Vst3Probe.exe`)**: **PASS** (`deltaRMS = 0.00 dB`).
 - **Arranque real GUI**: `build\Debug\OmniTube5.exe` y `dist\stable\OmniTube5.exe` -> **PASS** (`RUNNING OK`, `Responding=True`).
+
+### Fase 7 (`OMNI-070` — Tone Lab, Quintaje, Tensión y Guitarras) (2026-12-07)
+- **Debug WASAPI + Tests**: **PASS** (**40/40 suites, 0 fallos, `0.88 s`**):
+  - `ToneLabFftAndNoiseTests` (4 sub-tests): calibración `0.0 dBFS` (±0.25 dB) en seno 1 kHz con Hann y Blackman-Harris, detección de zumbido de red 50/100/150 Hz sobre piso de ruido, sustain T20/T40 en decaimiento exponencial + bloqueo de T40 cuando el ruido impide medirlo, y `AudioEngine::copyRecentWetSamples` (+6.02 dB vs DI con cero fuga de metrónomo).
+  - `IntonationAndTensionTests` (2 sub-tests): dirección de selleta en aguda/grave/correcta sin inventar vueltas de tornillo + tensión física de Mersenne para `9-42`/`10-46` en escalas `24.75"` y `25.5"`.
+  - `GuitarProfileManagerTests`: precarga honesta de `Squier Affinity Stratocaster HSS` sin fabricar año ni número de serie + persistencia atómica de mantenimiento.
+- **Release ASIO (`-PromoteStable`) + Tests**: **PASS** (**40/40 suites, 0 fallos, `0.48 s`**).
+- **Paquete portable**: `dist/development/OmniTube5-0.1.0-dev-win-x64-portable.zip` (SHA-256 `202533a5cfccdfdc0765aa4bc9510d9687e525e08281bb18ecd30cda319e961f`).
+- **Regresión VST3 real (`OmniTube5Vst3Probe.exe`)**: **PASS** (`deltaRMS = 0.00 dB`).
+- **Arranque real GUI**: `build\Debug\OmniTube5.exe` y `dist\stable\OmniTube5.exe` -> **PASS** (`GUI OK`, `Responding=True`).

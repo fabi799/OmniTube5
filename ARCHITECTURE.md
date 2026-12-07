@@ -53,6 +53,7 @@ Los directorios `build/` y `dist/` (`dist/development/`, `dist/stable/`) se crea
   -> Medición DI (lock-free) -> Ganancia DI suavizada -> Vst3PluginHost (AmpliTube 5 VST3 + HostPlayHead)
   -> Ganancia salida + Mute de emergencia / Tuner Mute + Tono de referencia seguro
   -> Captura lock-free SPSC (AbstractFifo -> SessionRecorder hilo de disco WAV 24-bit/32-bit DI+Wet)
+  -> Captura Wet limpio en wetRingBuffer lock-free (65536 muestras -> ToneLabAnalyzer DI vs Wet FFT)
   -> Mezcla aditiva de MetronomeEngine (reloj de muestras + Speed Trainer) y BackingTrackPlayer (A-B loop, varispeed)
   -> Comprobación finita y techo [-1, +1] -> Salida estéreo
   * PROHIBIDO: disco, red, mutex bloqueantes, asignaciones dinámicas, llamadas UI.
