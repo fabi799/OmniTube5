@@ -28,6 +28,8 @@ Compression=lzma2/ultra64
 SolidCompression=yes
 WizardStyle=modern
 DisableProgramGroupPage=yes
+SetupIconFile=..\assets\omnitube5.ico
+UninstallDisplayIcon={app}\OmniTube5.exe
 
 [Languages]
 Name: "spanish"; MessagesFile: "compiler:Languages\Spanish.isl"

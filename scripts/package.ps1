@@ -57,6 +57,12 @@ if (Test-Path $manualPath) {
     New-Item -ItemType Directory -Force -Path $docsStage | Out-Null
     Copy-Item -Force $manualPath (Join-Path $docsStage "MANUAL_USUARIO.md")
 }
+$assetsStage = Join-Path $portableStage "assets"
+New-Item -ItemType Directory -Force -Path $assetsStage | Out-Null
+foreach ($asset in @("omnitube5.ico", "omnitube5_logo.png")) {
+    $ap = Join-Path $repoRoot "assets\$asset"
+    if (Test-Path $ap) { Copy-Item -Force $ap (Join-Path $assetsStage $asset) }
+}
 
 $portableZip = Join-Path $outDir "OmniTube5-$version-win-x64-portable.zip"
 if (Test-Path $portableZip) { Remove-Item -Force $portableZip }

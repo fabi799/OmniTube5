@@ -154,6 +154,92 @@ juce::Path createStudioIconPath(StudioIconType type)
     return p;
 }
 
+void drawOmniTubePickLogo(juce::Graphics& g, juce::Rectangle<float> bounds)
+{
+    const float side = std::min(bounds.getWidth(), bounds.getHeight());
+    if (side <= 2.0f)
+        return;
+
+    const float ox = bounds.getCentreX() - side * 0.5f;
+    const float oy = bounds.getCentreY() - side * 0.5f;
+    auto pt = [ox, oy, side](float nx, float ny) -> juce::Point<float>
+    {
+        return { ox + nx * side, oy + ny * side };
+    };
+
+    // Classic ergonomic guitar pick contour
+    juce::Path pick;
+    pick.startNewSubPath(pt(0.50f, 0.06f));
+    pick.cubicTo(pt(0.75f, 0.06f), pt(0.91f, 0.14f), pt(0.90f, 0.28f));
+    pick.cubicTo(pt(0.91f, 0.42f), pt(0.76f, 0.72f), pt(0.50f, 0.94f));
+    pick.cubicTo(pt(0.24f, 0.72f), pt(0.09f, 0.42f), pt(0.10f, 0.28f));
+    pick.cubicTo(pt(0.09f, 0.14f), pt(0.25f, 0.06f), pt(0.50f, 0.06f));
+    pick.closeSubPath();
+
+    // Matte obsidian pick fill
+    juce::ColourGradient bodyGrad(juce::Colour(0xff222527), pt(0.15f, 0.05f),
+                                  juce::Colour(0xff101113), pt(0.85f, 0.95f), false);
+    g.setGradientFill(bodyGrad);
+    g.fillPath(pick);
+
+    // Subtle machined slate-to-copper rim bevel
+    juce::ColourGradient rimGrad(juce::Colour(0xe6787e80), pt(0.10f, 0.05f),
+                                 ds::color::kAccentCopper, pt(0.90f, 0.95f), false);
+    g.setGradientFill(rimGrad);
+    g.strokePath(pick, juce::PathStrokeType(std::max(1.0f, 0.032f * side)));
+
+    // Forged-crimson runic geometric mark (vertical spine + upper V-crest + lower diamond)
+    juce::Path rune;
+    rune.startNewSubPath(pt(0.50f, 0.18f));
+    rune.lineTo(pt(0.50f, 0.79f));
+
+    rune.startNewSubPath(pt(0.38f, 0.22f));
+    rune.lineTo(pt(0.31f, 0.31f));
+    rune.lineTo(pt(0.50f, 0.45f));
+    rune.lineTo(pt(0.69f, 0.31f));
+    rune.lineTo(pt(0.62f, 0.22f));
+
+    rune.startNewSubPath(pt(0.50f, 0.45f));
+    rune.lineTo(pt(0.69f, 0.59f));
+    rune.lineTo(pt(0.50f, 0.74f));
+    rune.lineTo(pt(0.31f, 0.59f));
+    rune.closeSubPath();
+
+    juce::ColourGradient emberGrad(juce::Colour(0xffe03a2e), pt(0.50f, 0.16f),
+                                   juce::Colour(0xffa81818), pt(0.50f, 0.80f), false);
+    g.setGradientFill(emberGrad);
+    g.strokePath(rune, juce::PathStrokeType(std::max(1.4f, 0.068f * side),
+                                            juce::PathStrokeType::mitered,
+                                            juce::PathStrokeType::square));
+}
+
+juce::Image createOmniTubeAppIconImage(int sizePx)
+{
+    const int s = std::clamp(sizePx, 16, 512);
+    juce::Image img(juce::Image::ARGB, s, s, true);
+    juce::Graphics g(img);
+    drawOmniTubePickLogo(g, juce::Rectangle<float>(0.0f, 0.0f, static_cast<float>(s), static_cast<float>(s)));
+    return img;
+}
+
+void OmniBrandWidget::paint(juce::Graphics& g)
+{
+    auto b = getLocalBounds();
+    const int iconSize = std::min(b.getHeight() - 2, 24);
+    const auto iconRect = b.removeFromLeft(iconSize + 4)
+                           .withSizeKeepingCentre(iconSize, iconSize)
+                           .toFloat();
+    drawOmniTubePickLogo(g, iconRect);
+
+    b.removeFromLeft(4);
+    g.setFont(ds::uiFont(13.0f, true));
+    g.setColour(ds::color::kTextPrimary);
+    g.drawFittedText("OMNITUBE", b.removeFromLeft(74), juce::Justification::centredLeft, 1);
+
+    g.setColour(ds::color::kAccentCopper);
+    g.drawFittedText("5", b, juce::Justification::centredLeft, 1);
+}
+
 // ===========================================================================
 // LevelMeterWidget
 // ===========================================================================

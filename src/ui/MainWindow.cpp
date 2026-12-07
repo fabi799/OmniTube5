@@ -16,6 +16,7 @@ MainWindow::MainWindow(const juce::String& name,
       appSettings(settingsStore)
 {
     setUsingNativeTitleBar(true);
+    setIcon(createOmniTubeAppIconImage(64));
     setContentOwned(new MainComponent(paths, settingsStore, scenes, engine, journal, startup, ampliTubeInfo), true);
     setResizable(true, true);
     setResizeLimits(1024, 660, 3840, 2160);

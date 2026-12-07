@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="pickBg" x1="15%" y1="5%" x2="85%" y2="95%">
+      <stop offset="0%" stop-color="#222527"/>
+      <stop offset="100%" stop-color="#101113"/>
+    </linearGradient>
+    <linearGradient id="pickRim" x1="10%" y1="5%" x2="90%" y2="95%">
+      <stop offset="0%" stop-color="#787e80"/>
+      <stop offset="100%" stop-color="#c18b59"/>
+    </linearGradient>
+    <linearGradient id="crimsonEmber" x1="50%" y1="16%" x2="50%" y2="80%">
+      <stop offset="0%" stop-color="#e03a2e"/>
+      <stop offset="100%" stop-color="#a81818"/>
+    </linearGradient>
+  </defs>
+  <path d="M 256 31 C 384 31 466 72 461 143 C 466 215 389 369 256 481 C 123 369 46 215 51 143 C 46 72 128 31 256 31 Z"
+        fill="url(#pickBg)" stroke="url(#pickRim)" stroke-width="12"/>
+  <g fill="none" stroke="url(#crimsonEmber)" stroke-width="32" stroke-linecap="square" stroke-linejoin="miter">
+    <line x1="256" y1="87" x2="256" y2="404"/>
+    <polyline points="194,108 159,154 256,230 353,154 318,108"/>
+    <polygon points="256,230 353,302 256,379 159,302"/>
+  </g>
+</svg>

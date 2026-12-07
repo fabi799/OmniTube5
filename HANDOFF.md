@@ -12,8 +12,9 @@
   - `OmniTube5Tests`: **55/55 suites PASS (0 fallos)** en Debug (`1.82 s`) y Release (`0.60 s`).
   - Validación visual real con capturas sanitizadas (`C:\Users\Public\OmniTube5_Demo`, sin datos personales) en `docs/screenshots/before/`, `docs/screenshots/after/` (`1920×1080`) y `docs/screenshots/validation/` (`1280×720` y `2560×1440`).
   - Optimización de rendimiento medida: **CPU en reposo reducida un 59.7 %** (`0.77 %` → `0.31 %`, `765.6 ms` → `312.5 ms` en 5 s), RAM privada `160.74 MB` → `157.03 MB`, arranque `1834 ms`.
-  - Empaquetado Release: `dist/development/OmniTube5-0.1.0-dev-win-x64-portable.zip` (`SHA-256: 552cd757aedbee1f1c496a4199a1931e6aea8da82d8227eb072ae10be65de05a`), `OmniTube5-0.1.0-dev-win-x64-installer.zip`, `update-manifest.json`, `SHA256SUMS.txt`.
+  - Empaquetado Release: `dist/development/OmniTube5-0.1.0-dev-win-x64-portable.zip` (`SHA-256: 08e07bc6b1148f7d427b9f5dfa14252b59ae6c14474beb4b140dae1e618cd817`), `OmniTube5-0.1.0-dev-win-x64-installer.zip`, `update-manifest.json`, `SHA256SUMS.txt`.
   - Selector rápido de escenas/favoritos en 1 clic dentro de `Rig` y en la pastilla superior `Escena:` verificado (corregida la reconstrucción a 30 Hz que impedía hacer clic directo sobre los presets).
+  - Logo original de púa e icono Windows multi-resolución (`assets/omnitube5.ico`, `assets/omnitube5_logo.png`, `assets/omnitube5_logo.svg`) incrustados y verificados en `dist/stable/OmniTube5.exe` (`EMBEDDED_ICON_OK`), ventana/barra superior e instalador.
   - Regresión `OmniTube5Vst3Probe.exe` contra `AmpliTube 5.vst3` v5.10.9: **PASS** (`deltaRMS = 0.00 dB`, `13752` bytes, `7` muestras de latencia).
 - **Estado de compilación**: **VERDE (Debug WASAPI y Release ASIO x64)**.
 - **Último ejecutable estable disponible**: `dist/stable/OmniTube5.exe` + `dist/stable/OmniTube5ScanWorker.exe`.

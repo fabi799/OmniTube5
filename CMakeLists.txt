@@ -53,6 +53,12 @@ configure_file(
 )
 
 configure_file(
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/omnitube5.ico"
+    "${CMAKE_CURRENT_BINARY_DIR}/generated/omnitube5.ico"
+    COPYONLY
+)
+
+configure_file(
     "${CMAKE_CURRENT_SOURCE_DIR}/src/resources/OmniTube5.rc.in"
     "${CMAKE_CURRENT_BINARY_DIR}/generated/OmniTube5.rc"
     @ONLY

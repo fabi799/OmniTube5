@@ -39,11 +39,7 @@ MainComponent::MainComponent(const AppPaths& paths,
     // -----------------------------------------------------------------------
     // 1. Top Utility Bar (38 px)
     // -----------------------------------------------------------------------
-    brandLabel.setText("OMNITUBE 5", juce::dontSendNotification);
-    brandLabel.setFont(ds::uiFont(13.5f, true));
-    brandLabel.setColour(juce::Label::textColourId, ds::color::kAccentCopper);
-    brandLabel.setJustificationType(juce::Justification::centredLeft);
-    addAndMakeVisible(brandLabel);
+    addAndMakeVisible(brandWidget);
 
     scenePill.setClickable(true);
     scenePill.onClick = [this] { showQuickScenePopupMenu(); };
@@ -1577,7 +1573,7 @@ void MainComponent::resized()
     // 1. Top Utility Bar
     const int topH = settingsData.compactMode ? 32 : ds::metrics::kTopBarH;
     auto topBar = area.removeFromTop(topH).reduced(10, 4);
-    brandLabel.setBounds(topBar.removeFromLeft(105));
+    brandWidget.setBounds(topBar.removeFromLeft(126));
     topBar.removeFromLeft(8);
 
     inspectorToggleButton.setBounds(topBar.removeFromRight(80));

@@ -31,6 +31,17 @@ enum class StudioIconType
 
 [[nodiscard]] juce::Path createStudioIconPath(StudioIconType type);
 
+// Original OmniTube 5 forged guitar-pick emblem (matches assets/omnitube5.ico & assets/omnitube5_logo.png)
+void drawOmniTubePickLogo(juce::Graphics& g, juce::Rectangle<float> bounds);
+[[nodiscard]] juce::Image createOmniTubeAppIconImage(int sizePx);
+
+// Compact top-left brand badge (pick emblem + OMNITUBE 5 wordmark)
+class OmniBrandWidget final : public juce::Component
+{
+public:
+    void paint(juce::Graphics& g) override;
+};
+
 // Real-time segmented LED audio meter with peak-hold and clickable CLIP latch (§8.3, §9.5)
 class LevelMeterWidget final : public juce::Component,
                                public juce::SettableTooltipClient

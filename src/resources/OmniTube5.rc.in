@@ -1,5 +1,8 @@
 #include <winver.h>
 
+// Lowest numeric resource ID so Windows Explorer, Taskbar & Alt+Tab use this as the primary app icon
+101 ICON "omnitube5.ico"
+
 VS_VERSION_INFO VERSIONINFO
  FILEVERSION @OMNITUBE_VERSION_MAJOR@,@OMNITUBE_VERSION_MINOR@,@OMNITUBE_VERSION_PATCH@,0
  PRODUCTVERSION @OMNITUBE_VERSION_MAJOR@,@OMNITUBE_VERSION_MINOR@,@OMNITUBE_VERSION_PATCH@,0

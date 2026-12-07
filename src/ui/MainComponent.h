@@ -116,7 +116,7 @@ private:
     juce::TooltipWindow tooltipWindow { this, 550 };
 
     // 1. Top Utility Bar (38 px)
-    juce::Label brandLabel;
+    OmniBrandWidget brandWidget;
     StatusPill scenePill { "Escena: Ninguna", StudioIconType::sounds };
     StatusPill audioPill { "Audio: Sin abrir", StudioIconType::audio };
     StatusPill pluginPill { "AmpliTube 5: No cargado", StudioIconType::plugin };

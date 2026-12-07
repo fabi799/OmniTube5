@@ -171,6 +171,7 @@ if (-not $NoShortcuts) {
     New-Item -ItemType Directory -Force -Path $startMenuDir | Out-Null
     $lnk = $wsh.CreateShortcut((Join-Path $startMenuDir "OmniTube 5.lnk"))
     $lnk.TargetPath = Join-Path $InstallDir "OmniTube5.exe"
+    $lnk.IconLocation = "$(Join-Path $InstallDir 'OmniTube5.exe'),0"
     $lnk.WorkingDirectory = $InstallDir
     $lnk.Description = "OmniTube 5 - Professional Guitar Workstation"
     $lnk.Save()
@@ -179,6 +180,7 @@ if (-not $NoShortcuts) {
         $desk = [Environment]::GetFolderPath("Desktop")
         $dlnk = $wsh.CreateShortcut((Join-Path $desk "OmniTube 5.lnk"))
         $dlnk.TargetPath = Join-Path $InstallDir "OmniTube5.exe"
+        $dlnk.IconLocation = "$(Join-Path $InstallDir 'OmniTube5.exe'),0"
         $dlnk.WorkingDirectory = $InstallDir
         $dlnk.Description = "OmniTube 5 - Professional Guitar Workstation"
         $dlnk.Save()
@@ -193,6 +195,7 @@ if (-not $SkipRegistry) {
     Set-ItemProperty -Path $regPath -Name "DisplayVersion" -Value $installedVersion
     Set-ItemProperty -Path $regPath -Name "Publisher" -Value "OmniTube 5 Project"
     Set-ItemProperty -Path $regPath -Name "InstallLocation" -Value $InstallDir
+    Set-ItemProperty -Path $regPath -Name "DisplayIcon" -Value "$(Join-Path $InstallDir 'OmniTube5.exe'),0"
     Set-ItemProperty -Path $regPath -Name "UninstallString" -Value "powershell.exe -ExecutionPolicy Bypass -File `"$uninstallScript`" -InstallDir `"$InstallDir`""
     Set-ItemProperty -Path $regPath -Name "NoModify" -Value 1 -Type DWord
     Set-ItemProperty -Path $regPath -Name "NoRepair" -Value 1 -Type DWord
