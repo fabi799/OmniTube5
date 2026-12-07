@@ -85,6 +85,9 @@ private:
     void handleReclaimAudio();
     void handleGuitarInputChannelSelected(int hwChannelIndex);
     void refreshGuitarInputSelector();
+    void refreshRigSceneSelector();
+    void stepRigScene(int delta);
+    void showQuickScenePopupMenu();
     void applyVisualModeSettings();
 
     [[nodiscard]] juce::File findScanWorkerExecutable() const;
@@ -102,7 +105,9 @@ private:
     std::unique_ptr<PluginEditorWindow> editorWindow;
     bool awaitingPluginValidation = false;
     juce::String pendingValidationSceneId;
+    juce::String activeSceneId;
     juce::String activeSceneName { "Ninguna" };
+    std::vector<SceneRecord> cachedRigScenes;
     juce::String rigStatusMessage;
     bool safeModeBannerVisible = false;
     int activeModuleIndex = kModRig;
@@ -141,6 +146,12 @@ private:
 
     // Rig Central Workspace controls
     SignalChainWidget signalChainWidget;
+    juce::Label quickSceneLabel;
+    juce::ComboBox quickSceneBox;
+    juce::TextButton prevSceneButton;
+    juce::TextButton nextSceneButton;
+    juce::TextButton openMySoundsQuickButton;
+    std::vector<std::unique_ptr<juce::TextButton>> favoriteSceneButtons;
     StudioKnob inputGainKnob { "ENTRADA DI", 0.0, 2.0, 0.01, 1.0, "x" };
     StudioKnob outputGainKnob { "SALIDA MASTER", 0.0, 1.5, 0.01, 0.25, "x" };
     juce::TextButton loadVst3Button;

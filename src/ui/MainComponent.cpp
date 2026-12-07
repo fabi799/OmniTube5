@@ -46,7 +46,7 @@ MainComponent::MainComponent(const AppPaths& paths,
     addAndMakeVisible(brandLabel);
 
     scenePill.setClickable(true);
-    scenePill.onClick = [this] { selectModule(kModSounds); };
+    scenePill.onClick = [this] { showQuickScenePopupMenu(); };
     addAndMakeVisible(scenePill);
 
     audioPill.setClickable(true);
@@ -158,6 +158,46 @@ MainComponent::MainComponent(const AppPaths& paths,
         updateMuteVisualState();
     };
     rigWorkspace.addAndMakeVisible(signalChainWidget);
+
+    quickSceneLabel.setText(juce::String::fromUTF8("ESCENA RÁPIDA:"), juce::dontSendNotification);
+    quickSceneLabel.setFont(ds::monoFont(11.0f, true));
+    quickSceneLabel.setColour(juce::Label::textColourId, ds::color::kAccentCopper);
+    rigWorkspace.addAndMakeVisible(quickSceneLabel);
+
+    prevSceneButton.setButtonText("<");
+    prevSceneButton.setTooltip("Cargar escena anterior");
+    prevSceneButton.onClick = [this] { stepRigScene(-1); };
+    rigWorkspace.addAndMakeVisible(prevSceneButton);
+
+    quickSceneBox.setTooltip(juce::String::fromUTF8("Cambia al instante entre tus sonidos guardados de AmpliTube sin abrir su editor."));
+    quickSceneBox.onChange = [this]
+    {
+        const int idx = quickSceneBox.getSelectedId() - 1;
+        if (idx >= 0 && idx < static_cast<int>(cachedRigScenes.size()))
+        {
+            const auto targetId = cachedRigScenes[static_cast<size_t>(idx)].sceneId;
+            if (targetId != activeSceneId)
+            {
+                juce::Component::SafePointer<MainComponent> safeThis(this);
+                juce::MessageManager::callAsync([safeThis, targetId]
+                {
+                    if (safeThis != nullptr)
+                        safeThis->handleLoadSceneById(targetId);
+                });
+            }
+        }
+    };
+    rigWorkspace.addAndMakeVisible(quickSceneBox);
+
+    nextSceneButton.setButtonText(">");
+    nextSceneButton.setTooltip("Cargar escena siguiente");
+    nextSceneButton.onClick = [this] { stepRigScene(+1); };
+    rigWorkspace.addAndMakeVisible(nextSceneButton);
+
+    openMySoundsQuickButton.setButtonText("Gestionar...");
+    openMySoundsQuickButton.setTooltip("Abrir biblioteca completa Mis sonidos (Ctrl+2)");
+    openMySoundsQuickButton.onClick = [this] { selectModule(kModSounds); };
+    rigWorkspace.addAndMakeVisible(openMySoundsQuickButton);
 
     inputGainKnob.setValue(audioEngine.getInputGainLinear(), juce::dontSendNotification);
     inputGainKnob.setTooltip(juce::String::fromUTF8("Ganancia de entrada DI hacia AmpliTube 5 (doble clic para 1.00x)."));
@@ -487,6 +527,7 @@ MainComponent::MainComponent(const AppPaths& paths,
         : juce::String::fromUTF8("AmpliTube 5.vst3 no detectado. Configura rutas o verifica tu instalación.");
 
     refreshGuitarInputSelector();
+    refreshRigSceneSelector();
     updateMuteVisualState();
     selectModule(std::clamp(settingsData.lastActiveModule, 0, kModCount - 1), false);
     updateControlStates();
@@ -528,6 +569,9 @@ void MainComponent::selectModule(int index, bool persist)
         settingsData.lastActiveModule = activeModuleIndex;
         (void) appSettings.save(settingsData);
     }
+
+    if (activeModuleIndex == kModRig)
+        refreshRigSceneSelector();
 
     // Immediate refresh for newly exposed Settings tab
     if (activeModuleIndex == kModSettings)
@@ -619,8 +663,10 @@ void MainComponent::handleUnloadAmpliTubeVst3()
     audioEngine.unloadVst3Plugin();
     awaitingPluginValidation = false;
     pendingValidationSceneId.clear();
+    activeSceneId.clear();
     activeSceneName = "Ninguna";
     rigStatusMessage = "Plugin VST3 descargado de forma segura.";
+    refreshRigSceneSelector();
     updateControlStates();
 }
 
@@ -710,10 +756,12 @@ void MainComponent::handleSaveSoundAsScene()
         (void) recoveryJournal.markCandidateValidated(meta.sceneId, blocks, snap.nonFiniteBlocks == 0, err);
     }
 
+    activeSceneId = rec.sceneId;
     activeSceneName = rec.name;
     settingsData.lastUsedSceneId = rec.sceneId;
     (void) appSettings.save(settingsData);
     mySoundsComponent.refreshScenes();
+    refreshRigSceneSelector();
 
     rigStatusMessage = "Escena '" + rec.name + "' guardada ("
                      + juce::String(static_cast<int>(stateBytes.getSize())) + " bytes, SHA-256 OK).";
@@ -760,12 +808,14 @@ void MainComponent::handleLoadSceneById(const juce::String& sceneId)
     (void) recoveryJournal.updateAttemptStage("stabilizing");
     awaitingPluginValidation = true;
     pendingValidationSceneId = rec.sceneId;
+    activeSceneId = rec.sceneId;
     activeSceneName = rec.name;
 
     (void) sceneManager.touchLastUsed(rec.sceneId);
     settingsData.lastUsedSceneId = rec.sceneId;
     (void) appSettings.save(settingsData);
     mySoundsComponent.refreshScenes();
+    refreshRigSceneSelector();
 
     rigStatusMessage = "Escena '" + rec.name + "' restaurada (" + juce::String(static_cast<int>(stateBytes.getSize()))
                      + (versionMismatch ? " bytes — aviso: cambio de version de plugin)." : " bytes).");
@@ -804,9 +854,11 @@ void MainComponent::handleRestoreLastValidated()
     (void) recoveryJournal.updateAttemptStage("stabilizing");
     awaitingPluginValidation = true;
     pendingValidationSceneId = meta.sceneId;
+    activeSceneId = meta.sceneId;
     activeSceneName = meta.sceneName.isNotEmpty() ? meta.sceneName : meta.sceneId;
     rigStatusMessage = "Estado validado restaurado (" + juce::String(static_cast<int>(stateBytes.getSize()))
                      + juce::String::fromUTF8(" bytes) — verificando estabilidad...");
+    refreshRigSceneSelector();
     updateControlStates();
 }
 
@@ -999,7 +1051,7 @@ void MainComponent::timerCallback()
     // 1. Update Top Utility Bar pills (dirty-checked internally)
     scenePill.setStatus("Escena: " + activeSceneName,
                         activeSceneName != "Ninguna" ? StatusPill::State::ok : StatusPill::State::neutral,
-                        "Clic para abrir Mis sonidos (Ctrl+2)");
+                        juce::String::fromUTF8("Clic para cambiar de escena en 1 clic o abrir Mis sonidos"));
 
     if (latestTelemetry.suspendedForStandalone)
     {
@@ -1245,14 +1297,211 @@ void MainComponent::paint(juce::Graphics& g)
     }
 }
 
+void MainComponent::refreshRigSceneSelector()
+{
+    if (quickSceneBox.isPopupActive())
+        return;
+
+    cachedRigScenes = sceneManager.listScenes();
+    quickSceneBox.clear(juce::dontSendNotification);
+
+    for (auto& btn : favoriteSceneButtons)
+        rigWorkspace.removeChildComponent(btn.get());
+    favoriteSceneButtons.clear();
+
+    if (cachedRigScenes.empty())
+    {
+        quickSceneBox.addItem(juce::String::fromUTF8("Sin escenas guardadas (abre editor AmpliTube → Guardar sonido)"), 1);
+        quickSceneBox.setSelectedId(1, juce::dontSendNotification);
+        quickSceneBox.setEnabled(false);
+        prevSceneButton.setEnabled(false);
+        nextSceneButton.setEnabled(false);
+    }
+    else
+    {
+        quickSceneBox.setEnabled(true);
+        prevSceneButton.setEnabled(cachedRigScenes.size() > 1);
+        nextSceneButton.setEnabled(cachedRigScenes.size() > 1);
+
+        int selectedIdx = -1;
+        for (size_t i = 0; i < cachedRigScenes.size(); ++i)
+        {
+            const auto& sc = cachedRigScenes[i];
+            juce::String label = (sc.favorite ? juce::String::fromUTF8("★ ") : juce::String())
+                               + sc.name + "  [" + sc.category + "]";
+            quickSceneBox.addItem(label, static_cast<int>(i) + 1);
+            if (sc.sceneId == activeSceneId)
+                selectedIdx = static_cast<int>(i);
+        }
+
+        if (selectedIdx >= 0)
+            quickSceneBox.setSelectedId(selectedIdx + 1, juce::dontSendNotification);
+        else
+            quickSceneBox.setTextWhenNothingSelected(juce::String::fromUTF8("Elegir sonido guardado..."));
+
+        // Populate up to 6 quick-access buttons (favorites first, fallback to recent scenes)
+        std::vector<SceneRecord> quickList;
+        for (const auto& sc : cachedRigScenes)
+        {
+            if (sc.favorite && quickList.size() < 6)
+                quickList.push_back(sc);
+        }
+        if (quickList.empty())
+        {
+            for (const auto& sc : cachedRigScenes)
+            {
+                if (quickList.size() < 6)
+                    quickList.push_back(sc);
+            }
+        }
+
+        for (const auto& sc : quickList)
+        {
+            auto btn = std::make_unique<juce::TextButton>(
+                (sc.favorite ? juce::String::fromUTF8("★ ") : juce::String()) + sc.name);
+            const bool isActive = (sc.sceneId == activeSceneId);
+            btn->setColour(juce::TextButton::buttonColourId, isActive ? ds::color::kSelection : ds::color::kBgPanel);
+            btn->setColour(juce::TextButton::textColourOffId, isActive ? ds::color::kAccentCopperHi : ds::color::kTextPrimary);
+            btn->setTooltip("Cargar escena '" + sc.name + "' (" + sc.category + ") en 1 clic");
+            const auto targetId = sc.sceneId;
+            juce::Component::SafePointer<MainComponent> safeThis(this);
+            btn->onClick = [safeThis, targetId]
+            {
+                juce::MessageManager::callAsync([safeThis, targetId]
+                {
+                    if (safeThis != nullptr)
+                        safeThis->handleLoadSceneById(targetId);
+                });
+            };
+            rigWorkspace.addAndMakeVisible(*btn);
+            favoriteSceneButtons.push_back(std::move(btn));
+        }
+    }
+
+    layoutRigWorkspace();
+}
+
+void MainComponent::stepRigScene(int delta)
+{
+    if (cachedRigScenes.empty())
+        return;
+
+    int cur = -1;
+    for (size_t i = 0; i < cachedRigScenes.size(); ++i)
+    {
+        if (cachedRigScenes[i].sceneId == activeSceneId)
+        {
+            cur = static_cast<int>(i);
+            break;
+        }
+    }
+
+    const int n = static_cast<int>(cachedRigScenes.size());
+    int next = (cur < 0) ? 0 : ((cur + delta) % n + n) % n;
+    handleLoadSceneById(cachedRigScenes[static_cast<size_t>(next)].sceneId);
+}
+
+void MainComponent::showQuickScenePopupMenu()
+{
+    const auto scenes = sceneManager.listScenes();
+    juce::PopupMenu menu;
+
+    if (scenes.empty())
+    {
+        menu.addItem(1, juce::String::fromUTF8("Sin escenas guardadas (abre editor AmpliTube y guarda una)"), false, false);
+    }
+    else
+    {
+        int itemId = 100;
+        for (const auto& sc : scenes)
+        {
+            if (sc.favorite)
+            {
+                menu.addItem(itemId,
+                             juce::String::fromUTF8("★ ") + sc.name + "  [" + sc.category + "]",
+                             true,
+                             sc.sceneId == activeSceneId);
+            }
+            ++itemId;
+        }
+
+        bool hadFavs = false;
+        for (const auto& sc : scenes)
+            if (sc.favorite) { hadFavs = true; break; }
+        if (hadFavs)
+            menu.addSeparator();
+
+        itemId = 100;
+        for (const auto& sc : scenes)
+        {
+            if (!sc.favorite)
+            {
+                menu.addItem(itemId,
+                             sc.name + "  [" + sc.category + "]",
+                             true,
+                             sc.sceneId == activeSceneId);
+            }
+            ++itemId;
+        }
+    }
+
+    menu.addSeparator();
+    menu.addItem(999, "Abrir biblioteca Mis sonidos (Ctrl+2)");
+
+    juce::Component::SafePointer<MainComponent> safeThis(this);
+    menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&scenePill),
+                       [safeThis, scenes](int chosen)
+                       {
+                           if (safeThis == nullptr || chosen == 0)
+                               return;
+                           if (chosen == 999)
+                           {
+                               safeThis->selectModule(kModSounds);
+                               return;
+                           }
+                           const int idx = chosen - 100;
+                           if (idx >= 0 && idx < static_cast<int>(scenes.size()))
+                               safeThis->handleLoadSceneById(scenes[static_cast<size_t>(idx)].sceneId);
+                       });
+}
+
 void MainComponent::layoutRigWorkspace()
 {
     auto b = rigWorkspace.getLocalBounds().reduced(16);
 
     // Signal Chain Hero Visualizer (scales proportionally, fills top cleanly)
-    const int chainH = std::clamp(b.getHeight() / 4, 118, 170);
+    const int chainH = std::clamp(b.getHeight() / 4, 112, 162);
     signalChainWidget.setBounds(b.removeFromTop(chainH));
-    b.removeFromTop(14);
+    b.removeFromTop(12);
+
+    // 1-Click Quick Scene Selector Row
+    auto sceneRow = b.removeFromTop(30);
+    quickSceneLabel.setBounds(sceneRow.removeFromLeft(116));
+    prevSceneButton.setBounds(sceneRow.removeFromLeft(30));
+    sceneRow.removeFromLeft(4);
+    const int boxW = std::clamp(sceneRow.getWidth() - 150, 220, 420);
+    quickSceneBox.setBounds(sceneRow.removeFromLeft(boxW));
+    sceneRow.removeFromLeft(4);
+    nextSceneButton.setBounds(sceneRow.removeFromLeft(30));
+    sceneRow.removeFromLeft(8);
+    openMySoundsQuickButton.setBounds(sceneRow.removeFromLeft(105));
+
+    // Quick Favorites Strip (shown whenever user has at least 1 saved scene)
+    if (!favoriteSceneButtons.empty())
+    {
+        b.removeFromTop(8);
+        auto favRow = b.removeFromTop(28);
+        const int n = static_cast<int>(favoriteSceneButtons.size());
+        const int gap = 6;
+        const int btnW = std::min(180, (favRow.getWidth() - gap * (n - 1)) / n);
+        for (auto& btn : favoriteSceneButtons)
+        {
+            btn->setBounds(favRow.removeFromLeft(btnW));
+            favRow.removeFromLeft(gap);
+        }
+    }
+
+    b.removeFromTop(12);
 
     // Primary VST3 Action Toolbar
     auto actionRow = b.removeFromTop(34);
@@ -1266,10 +1515,10 @@ void MainComponent::layoutRigWorkspace()
     actionRow.removeFromLeft(8);
     restoreSnapshotButton.setBounds(actionRow.removeFromLeft(180));
 
-    b.removeFromTop(18);
+    b.removeFromTop(16);
 
     // Tactile Studio Gain Knobs Row
-    auto knobArea = b.removeFromTop(128);
+    auto knobArea = b.removeFromTop(124);
     inputGainKnob.setBounds(knobArea.removeFromLeft(130));
     knobArea.removeFromLeft(24);
     outputGainKnob.setBounds(knobArea.removeFromLeft(130));
