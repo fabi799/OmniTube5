@@ -18,6 +18,12 @@ project(OmniTube5
     LANGUAGES C CXX
 )
 
+# Fix CMake double-encoding of Spanish MSVC /showIncludes prefix under UTF-8 console
+# so Ninja reliably tracks all .h dependencies without stale object ABI mismatches.
+if(MSVC AND CMAKE_CL_SHOWINCLUDES_PREFIX MATCHES "inclusi.*del archivo:")
+    set(CMAKE_CL_SHOWINCLUDES_PREFIX "Nota: inclusión del archivo: ")
+endif()
+
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)

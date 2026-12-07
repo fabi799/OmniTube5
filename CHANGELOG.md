@@ -31,3 +31,8 @@ Todos los cambios relevantes del proyecto se registran aquí siguiendo [Semantic
   - Metrónomo exacto por reloj de muestras (`MetronomeEngine`: BPM 30–300, Tap Tempo, compases, subdivisiones 1–4, acento en tiempo 1, swing 0–66 %, count-in 0–2 compases, volumen seguro y tira visual de pulsos) mezclado estrictamente post-VST3 y aislado del DI.
   - Pestaña `Inicio` (`DashboardComponent`, solo datos reales) y pestaña `Ajustes` (`SettingsComponent` con perfil de guitarra, arranque seguro y diagnóstico real copiable).
   - 25/25 suites automatizadas en verde (Debug `0.74 s`, Release `0.37 s`), `dist/stable/OmniTube5.exe`, paquete portable ZIP y regresión real `OmniTube5Vst3Probe` (`deltaRMS = 0.00 dB`).
+
+### Corregido (2026-12-07)
+- **Fallo de arranque `0xC0000005` en Windows en español (CMake + Ninja + MSVC)**: corregida la doble codificación OEM/UTF-8 de `CMAKE_CL_SHOWINCLUDES_PREFIX` en `CMakeLists.txt` (`Nota: inclusión del archivo: ` en UTF-8 exacto `C3 B3`) para que Ninja rastree todas las cabeceras `.h` y nunca deje `.obj` desfasados (como `MainWindow.cpp.obj` con el tamaño anterior de `MainComponent`).
+- **Aserción UTF-8 en Debug (`RecoveryJournal.cpp`)**: envueltos los mensajes en español con tildes en `juce::String::fromUTF8(...)`.
+- Recompilación limpia Debug WASAPI y Release ASIO (`-PromoteStable`), 25/25 suites PASS y verificación de arranque real de `build\Debug\OmniTube5.exe` y `dist\stable\OmniTube5.exe` (`RUNNING OK, Responding=True`).

@@ -203,10 +203,10 @@ StartupDecision RecoveryJournal::evaluateStartupState() const
         }
 
         decision.diagnosticSummary =
-            "Modo seguro activado: el intento anterior de carga/restauración no se completó "
-            "(escena: " + (decision.suspectSceneId.isNotEmpty() ? decision.suspectSceneId : "desconocida")
-            + ", etapa: " + (decision.suspectStage.isNotEmpty() ? decision.suspectStage : "desconocida")
-            + "). Se ha bloqueado la recarga automática del plugin.";
+            juce::String::fromUTF8("Modo seguro activado: el intento anterior de carga/restauración no se completó (escena: ")
+            + (decision.suspectSceneId.isNotEmpty() ? decision.suspectSceneId : juce::String("desconocida"))
+            + ", etapa: " + (decision.suspectStage.isNotEmpty() ? decision.suspectStage : juce::String("desconocida"))
+            + juce::String::fromUTF8("). Se ha bloqueado la recarga automática del plugin.");
         return decision;
     }
 
@@ -216,7 +216,8 @@ StartupDecision RecoveryJournal::evaluateStartupState() const
         decision.mode = StartupMode::safeModeCorruptState;
         decision.blockPluginAutoLoad = true;
         decision.diagnosticSummary =
-            "Modo seguro activado: el estado validado anterior falló la comprobación de integridad (" + lkgError + ").";
+            juce::String::fromUTF8("Modo seguro activado: el estado validado anterior falló la comprobación de integridad (")
+            + lkgError + ").";
         return decision;
     }
 
@@ -226,8 +227,8 @@ StartupDecision RecoveryJournal::evaluateStartupState() const
         decision.mode = StartupMode::safeModeAbruptShutdown;
         decision.blockPluginAutoLoad = true;
         decision.diagnosticSummary =
-            "Modo seguro ofrecido: la sesión anterior se cerró de forma abrupta sin cierre limpio. "
-            "Iniciado sin cargar plugins y con salida silenciada.";
+            juce::String::fromUTF8("Modo seguro ofrecido: la sesión anterior se cerró de forma abrupta sin cierre limpio. "
+                                   "Iniciado sin cargar plugins y con salida silenciada.");
         return decision;
     }
 

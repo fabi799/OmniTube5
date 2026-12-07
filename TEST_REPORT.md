@@ -60,3 +60,11 @@ Registro real de comprobaciones, compilaciones y pruebas ejecutadas. Ningún res
 - **Pendiente de verificación física local**:
   - [ ] Prueba real con **Behringer UMC204HD** con micrófono y guitarra conectados simultáneamente comprobando aislamiento del canal seleccionado (`Entrada Guitarra:`) en `OmniTune` y `AmpliTube 5.vst3`.
   - [ ] Prueba auditiva del metrónomo junto a AmpliTube 5 y prueba con guitarra real **Squier Affinity Stratocaster HSS**.
+
+### Corrección de arranque `0xC0000005` y compilación limpia (2026-12-07)
+- **Fix CMake/Ninja `msvc_deps_prefix`** en `CMakeLists.txt`: verificado `rules.ninja` en UTF-8 exacto (`4E 6F 74 61 3A 20 69 6E 63 6C 75 73 69 C3 B3 6E ...`), cero líneas `Nota: inclusión del archivo:` filtradas al log.
+- **Debug WASAPI (`-Clean`) + Tests**: **PASS** (`25/25` suites, 0 fallos).
+- **Release ASIO (`-PromoteStable`) + Tests**: **PASS** (`25/25` suites, 0 fallos).
+- **Paquete portable**: `dist/development/OmniTube5-0.1.0-dev-win-x64-portable.zip` (SHA-256 `19a63110a50b3d34d584846a4cc1d9eb450a62bb47b4588965d3753b8d248b6c`).
+- **Sonda VST3 real (`OmniTube5Vst3Probe.exe`)**: **PASS** (`deltaRMS = 0.00 dB`).
+- **Prueba real de arranque de ejecutables**: `build\Debug\OmniTube5.exe` y `dist\stable\OmniTube5.exe` -> **PASS** (`RUNNING OK`, `Responding=True`, sin `0xC0000005`).

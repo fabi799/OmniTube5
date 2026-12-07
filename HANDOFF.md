@@ -1,6 +1,6 @@
 # HANDOFF — OmniTube 5
 
-- **Fecha de última actualización**: 2026-12-06
+- **Fecha de última actualización**: 2026-12-07
 - **Versión del proyecto**: `0.1.0-dev` (definida en `VERSION`)
 - **Rama y último commit relevante**: `main` sincronizada con remoto privado `origin` (`https://github.com/fabi799/OmniTube5.git`, `isPrivate: true`); hito de **Aislamiento de Entrada de Guitarra + Fase 5 (`OMNI-050`)** listo para commit y push.
 - **Fase activa**: Fase 5 (`OMNI-050` IMPLEMENTED con 25/25 suites automatizadas, paquete portable y regresión VST3 VERIFIED) -> siguiente: prueba física en Behringer UMC204HD (guitarra + micro) y Fase 6 (`OMNI-060`).
@@ -21,7 +21,8 @@
 - **Funcionalidades realmente verificadas**:
   - Compilación Debug WASAPI y Release ASIO x64 sin errores.
   - `OmniTube5Tests`: **25/25 suites PASS (0 fallos)** en Debug (`0.74 s`) y Release (`0.37 s`), incluyendo prueba de aislamiento de micrófono (1000 Hz en IN 1 sin cruce hacia `OmniTune` afinando E2 82.41 Hz en IN 2) y precisión de reloj de muestras del metrónomo (24000 muestras/pulso exactas en 16 pulsos a 120 BPM / 48 kHz, cero cruce al DI).
-  - Empaquetado portable: `dist/development/OmniTube5-0.1.0-dev-win-x64-portable.zip` (`SHA-256: 7aed71d028efabe4eeb9c74c9ca9fa20f72f81e681be65646c553172a92fee4c`).
+  - Empaquetado portable: `dist/development/OmniTube5-0.1.0-dev-win-x64-portable.zip` (`SHA-256: 19a63110a50b3d34d584846a4cc1d9eb450a62bb47b4588965d3753b8d248b6c`).
+  - Arranque real verificado de `build/Debug/OmniTube5.exe` y `dist/stable/OmniTube5.exe` (`RUNNING OK, Responding=True`, corregido el bug de `CMAKE_CL_SHOWINCLUDES_PREFIX` en Windows en español que dejaba `.obj` desfasados en Ninja).
   - Regresión `OmniTube5Vst3Probe.exe` contra `AmpliTube 5.vst3` v5.10.9: **PASS** (`deltaRMS = 0.00 dB`, `13752` bytes, `7` muestras de latencia).
 - **Estado de compilación**: **VERDE (Debug WASAPI y Release ASIO x64)**.
 - **Último ejecutable estable disponible**: `dist/stable/OmniTube5.exe` + `dist/stable/OmniTube5ScanWorker.exe` (Release x64 con WASAPI + ASIO).
