@@ -128,6 +128,16 @@ Registro de decisiones arquitectónicas (ADR). Estado actual: **ADR-0001 ACCEPTE
 - **Decisión**: Consolidar el estado actual como versión **`0.5.0`** con etiqueta anotada `v0.5.0`, rama de mantenimiento `release/0.5`, informes `BASELINE_V0.5.0.md` / `MINI_AUDIT_V0.5.0.md` / `RECOVERY_V0.5.0.md`, utilidad `scripts/backup-userdata.ps1` y GitHub Release en el repositorio privado `fabi799/OmniTube5` marcada como **pre-release (`--prerelease`)** para reflejar honestamente que las pruebas físicas de hardware (`Behringer UMC204HD` + `Squier Affinity Stratocaster HSS` + escucha humana) quedan pendientes de verificación local del usuario.
 - **Desarrollo futuro**: toda nueva funcionalidad (`docs/specs/next/`) se desarrollará en ramas separadas sin modificar `release/0.5` ni la etiqueta `v0.5.0`.
 
+## ADR-0007 — Integración opcional de proveedor comunitario Songsterr en OmniTabs (Opción A, sin SQLite)
+
+- **Estado**: **ACCEPTED** (2026-12-10, en rama `feat/omnitabs-songsterr`).
+- **Contexto**: El usuario desarrolló y validó localmente un prototipo en `PruebaIntegracion/` (20/20 canciones reales convertidas a `.gp` vía `songsterr.js` + `Gp7Exporter`) y solicitó integrarlo de forma segura en OmniTabs sin romper la biblioteca ni el motor existente, eligiendo explícitamente **Opción A** (sin añadir SQLite).
+- **Decisión**:
+  - **Cero dependencias nuevas de terceros**: se integra `SongsterrHttpClient` (WinHTTP endurecido enlazando `Winhttp.lib`, HTTPS obligatorio, allowlist estricta `www.songsterr.com` / `dqsljvtekg760.cloudfront.net` / `d3d3l6a6rcgkaf.cloudfront.net`, límite de respuesta 16 MB y cancelación cooperativa) + `SongsterrClient` (UTF-8 seguro, backoff cancelable, guardas `isBlocked`/`hasPlayer`/`tracks`/`ERR_ACCESS_POLICY`, fallback CDN y parser de `/api/video-points` -> `SyncMap` + `linkedYouTubeVideoId`).
+  - **Persistencia unificada en `SongLibrary` v2**: el `.gp` exportado en WebView2 por `assets/omnitabs/vendor/songsterr.js` (adaptación MIT de `nparbs/tabplayer`) se valida e importa vía `SongLibrary::importAndAddScore(...)` con `origin = "songsterr"` y `originalSourcePath = "songsterr://<id>/<rev>"`, habilitando acierto de caché local `0 HTTP` mediante `SongLibrary::findBySongsterrId(...)`, compatibilidad total con `SoundFontManager` SF3, `TrackMixerModel`, `SyncMap`, `YouTube IFrame` y `scripts/backup-userdata.ps1`.
+  - **Aislamiento y política de degradación**: el buscador vive en una ventana no modal dedicada (`SongsterrSearchWindow`, HWND propio sobre WebView2). Nunca se eluden CAPTCHAs ni controles anti-bot: ante `ERR_ACCESS_POLICY`/bloqueo, se muestra error claro y el botón `Abrir en navegador` (`fallbackUrl`) sin afectar a las canciones locales ni al núcleo de audio.
+  - **Higiene Git**: `/PruebaIntegracion/` excluido en `.gitignore` para no versionar copias duplicadas de JUCE/WebView2/alphaTab ni bases de datos locales.
+
 
 
 

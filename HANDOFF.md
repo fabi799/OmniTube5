@@ -1,18 +1,21 @@
 # HANDOFF — OmniTube 5
 
-- **Fecha de última actualización**: 2026-12-07
-- **Versión consolidada**: **`0.5.0`** (definida en `VERSION`)
+- **Fecha de última actualización**: 2026-12-10
+- **Versión base consolidada**: **`0.5.0`** (definida en `VERSION`, `main` y `release/0.5` intactos en `e41d862`)
+- **Rama activa de desarrollo**: **`feat/omnitabs-songsterr`** (`OT-16`, `ADR-0007`, integración opcional Songsterr — Opción A sin SQLite)
 - **Ramas, etiquetas y punto de recuperación**:
-  - Etiqueta Git anotada **`v0.5.0`** y rama de mantenimiento **`release/0.5`** sincronizadas en `origin` (`https://github.com/fabi799/OmniTube5.git`, privado).
+  - Etiqueta Git anotada **`v0.5.0`** y rama de mantenimiento **`release/0.5`** intactas en `origin` (`https://github.com/fabi799/OmniTube5.git`, privado).
   - Rama `pre-redesign-backup` conservada intacta en `dd434c7`.
   - GitHub Release `v0.5.0` publicada (marcada `--prerelease` por pruebas físicas pendientes) con `OmniTube5-0.5.0-win-x64-installer.zip`, `OmniTube5-0.5.0-win-x64-portable.zip`, `SHA256SUMS.txt` y `update-manifest.json`.
 - **Estado global**:
-  - Miniauditoría, optimización ligera y consolidación **v0.5.0** (`RELEASE_V0.5.0_SPEC.md`, `REL-050`, `ADR-0006`) **completadas y verificadas**.
-  - Informes creados: `BASELINE_V0.5.0.md`, `MINI_AUDIT_V0.5.0.md`, `RECOVERY_V0.5.0.md` y utilidad `scripts/backup-userdata.ps1`.
-- **Resultados verificados en v0.5.0**:
-  - **Compilación Debug WASAPI y Release ASIO (`-PromoteStable`)**: **VERDE (`0` errores)**.
-  - **Pruebas automatizadas (`OmniTube5Tests` Release)**: **66/66 suites PASS (`2.52 s`, 0 fallos)**; afinador `OmniTuneV050AuditTests` `meanAbs = 0.0019 ct`, `maxAbs = 0.0050 ct` (42 casos, `0` fallos); benchmark masivo `N=1000` en `582.4 ms`, búsqueda `2.25 ms`.
-  - **Regresión VST3 real (`OmniTube5Vst3Probe.exe`)**: **PASS** contra `AmpliTube 5.vst3` v5.10.9 (`deltaRMS = 0.00 dB`, `4749 ms`).
+  - Integración opcional **Songsterr en OmniTabs (Opción A, sin SQLite)** (`OT-16`, `ADR-0007`) **implementada y verificada offline** en `feat/omnitabs-songsterr`:
+    - `src/omnitabs/SongsterrHttpClient.{h,cpp}` (`WinHttpSongsterrClient` endurecido: HTTPS obligatorio, allowlist de hosts, cota 16 MB, cancelación cooperativa, `Winhttp.lib`).
+    - `src/omnitabs/SongsterrClient.{h,cpp}` (UTF-8 seguro, backoff cancelable, guardas `isBlocked`/`hasPlayer`/`tracks`/`ERR_ACCESS_POLICY`, fallback CDN y parser `video-points` -> `SyncMap` + YouTube ID).
+    - `SongLibrary::findBySongsterrId` (caché local 0-HTTP sin cambiar `schemaVersion=2`), `assets/omnitabs/vendor/songsterr.js` (MIT) + `window.OmniTabsBridge.convertSongsterrBundleUrl(...)` y ventana no modal `SongsterrSearchWindow` (`+ Songsterr`).
+    - `/PruebaIntegracion/` excluido en `.gitignore`.
+  - **Compilación Release ASIO (`feat/omnitabs-songsterr`)**: **VERDE (`0` errores)**; `build/Release/omnitabs_assets/vendor/songsterr.js` desplegado.
+  - **Pruebas automatizadas (`OmniTube5Tests` Release)**: **71/71 suites PASS (`2.70 s`, 0 fallos)** (66 existentes + 5 sub-suites offline `SongsterrImporterAndVideoPointsTests`).
+  - **Regresión VST3 real (`OmniTube5Vst3Probe.exe`)**: **PASS** contra `AmpliTube 5.vst3` v5.10.9 (`deltaRMS = 0.00 dB`).
   - **Rendimiento Release x64**: `BootMs = 1606 ms`, `IdleCpu = 0.19 %`, `WS = 137.66 MB`, `PrivRAM = 159.75 MB`, `VRAM Dedicada = 58.27 MB`, `VRAM Compartida = 3.79 MB`.
   - **E2E Instalador + Copia de seguridad**: instalación + reinstalación `0.5.0` con rollback y preservación de `%LOCALAPPDATA%\OmniTube5\` PASS; `scripts/backup-userdata.ps1` backup+restore PASS.
 - **Próxima fase (NO iniciada todavía)**:

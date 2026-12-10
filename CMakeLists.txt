@@ -133,6 +133,10 @@ add_library(omnitube_core STATIC
     src/omnitabs/TrackMixerModel.cpp
     src/omnitabs/BulkLibraryImporter.h
     src/omnitabs/BulkLibraryImporter.cpp
+    src/omnitabs/SongsterrHttpClient.h
+    src/omnitabs/SongsterrHttpClient.cpp
+    src/omnitabs/SongsterrClient.h
+    src/omnitabs/SongsterrClient.cpp
     src/audio/AudioEngine.h
     src/audio/AudioEngine.cpp
     third_party/pitch-detector-tuner/PitchDetector.h
@@ -189,7 +193,7 @@ target_link_libraries(omnitube_core
 )
 
 if(WIN32)
-    target_link_libraries(omnitube_core PUBLIC Shell32 Ole32 Bcrypt Advapi32)
+    target_link_libraries(omnitube_core PUBLIC Shell32 Ole32 Bcrypt Advapi32 Winhttp)
 endif()
 
 # ---------------------------------------------------------------------------

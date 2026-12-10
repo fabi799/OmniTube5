@@ -447,6 +447,26 @@ std::optional<SongLibraryEntry> SongLibrary::findBySha256(const juce::String& sh
     return std::nullopt;
 }
 
+std::optional<SongLibraryEntry> SongLibrary::findBySongsterrId(int64_t songsterrSongId) const
+{
+    if (songsterrSongId <= 0)
+        return std::nullopt;
+
+    const auto prefix = "songsterr://" + juce::String(songsterrSongId) + "/";
+    for (const auto& e : entries)
+    {
+        if (e.origin == "songsterr"
+            && e.originalSourcePath.startsWithIgnoreCase(prefix)
+            && !e.missingFile
+            && e.managedScorePath.isNotEmpty()
+            && juce::File(e.managedScorePath).existsAsFile())
+        {
+            return e;
+        }
+    }
+    return std::nullopt;
+}
+
 bool SongLibrary::matchesUnchangedIndexedFile(const juce::File& sourceFile) const
 {
     const auto fullPath = sourceFile.getFullPathName();

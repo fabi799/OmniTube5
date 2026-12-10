@@ -102,6 +102,7 @@ public:
 
     [[nodiscard]] std::optional<SongLibraryEntry> findById(const juce::String& songId) const;
     [[nodiscard]] std::optional<SongLibraryEntry> findBySha256(const juce::String& sha256Hex) const;
+    [[nodiscard]] std::optional<SongLibraryEntry> findBySongsterrId(int64_t songsterrSongId) const;
     [[nodiscard]] bool matchesUnchangedIndexedFile(const juce::File& sourceFile) const;
     [[nodiscard]] const std::vector<SongLibraryEntry>& getEntries() const noexcept { return entries; }
     [[nodiscard]] std::vector<SongLibraryEntry> search(const juce::String& query,

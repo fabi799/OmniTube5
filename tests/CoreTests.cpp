@@ -23,6 +23,8 @@
 #include "omnitabs/BulkLibraryImporter.h"
 #include "omnitabs/ScoreImporter.h"
 #include "omnitabs/SongLibrary.h"
+#include "omnitabs/SongsterrClient.h"
+#include "omnitabs/SongsterrHttpClient.h"
 #include "omnitabs/SoundFontManager.h"
 #include "omnitabs/SyncMap.h"
 #include "omnitabs/TabSearchProviders.h"
@@ -3133,7 +3135,230 @@ public:
     }
 };
 
+class SongsterrImporterAndVideoPointsTests final : public juce::UnitTest
+{
+public:
+    SongsterrImporterAndVideoPointsTests() : juce::UnitTest("SongsterrImporterAndVideoPointsTests", "OmniTabs") {}
+
+    void runTest() override
+    {
+        struct MockSongsterrHttp final : public omnitabs::ISongsterrHttpClient
+        {
+            std::map<std::string, std::vector<omnitabs::SongsterrHttpResponse>> responses;
+            int totalCalls = 0;
+
+            void enqueue(const std::string& url, int status, const std::string& body, const std::string& err = {})
+            {
+                omnitabs::SongsterrHttpResponse r;
+                r.statusCode = status;
+                r.body = body;
+                r.error = err;
+                responses[url].push_back(std::move(r));
+            }
+
+            omnitabs::SongsterrHttpResponse get(const omnitabs::SongsterrHttpRequest& request,
+                                                const std::atomic<bool>* cancelFlag) override
+            {
+                if (cancelFlag != nullptr && cancelFlag->load(std::memory_order_relaxed))
+                {
+                    omnitabs::SongsterrHttpResponse c;
+                    c.error = "CANCELLED";
+                    return c;
+                }
+                ++totalCalls;
+                auto it = responses.find(request.url);
+                if (it != responses.end() && !it->second.empty())
+                {
+                    auto r = std::move(it->second.front());
+                    it->second.erase(it->second.begin());
+                    return r;
+                }
+                omnitabs::SongsterrHttpResponse nf;
+                nf.statusCode = 404;
+                return nf;
+            }
+        };
+
+        beginTest("extractSongIdFromInput and strict HTTPS host allowlist");
+        {
+            const auto id1 = omnitabs::SongsterrClient::extractSongIdFromInput("455118");
+            expect(id1.has_value() && *id1 == 455118);
+
+            const auto id2 = omnitabs::SongsterrClient::extractSongIdFromInput(
+                "https://www.songsterr.com/a/wsa/metallica-master-of-puppets-tab-s455118");
+            expect(id2.has_value() && *id2 == 455118);
+
+            const auto id3 = omnitabs::SongsterrClient::extractSongIdFromInput("https://www.songsterr.com/a/wsa/tab-s19");
+            expect(id3.has_value() && *id3 == 19);
+
+            const auto id4 = omnitabs::SongsterrClient::extractSongIdFromInput("https://www.songsterr.com/api/meta/444");
+            expect(id4.has_value() && *id4 == 444);
+
+            expect(!omnitabs::SongsterrClient::extractSongIdFromInput("Metallica Master of Puppets").has_value());
+            expect(!omnitabs::SongsterrClient::extractSongIdFromInput("").has_value());
+
+            expect(omnitabs::WinHttpSongsterrClient::isAllowedSongsterrUrl("https://www.songsterr.com/api/meta/19"));
+            expect(omnitabs::WinHttpSongsterrClient::isAllowedSongsterrUrl("https://dqsljvtekg760.cloudfront.net/19/1/h/0.json"));
+            expect(omnitabs::WinHttpSongsterrClient::isAllowedSongsterrUrl("https://d3d3l6a6rcgkaf.cloudfront.net/19/1/h/0.json"));
+            expect(!omnitabs::WinHttpSongsterrClient::isAllowedSongsterrUrl("http://www.songsterr.com/api/meta/19"));
+            expect(!omnitabs::WinHttpSongsterrClient::isAllowedSongsterrUrl("https://evil.example/api/meta/19"));
+            expect(!omnitabs::WinHttpSongsterrClient::isAllowedSongsterrUrl("file:///C:/Windows/win.ini"));
+            expect(!omnitabs::WinHttpSongsterrClient::isAllowedSongsterrUrl("https://user@www.songsterr.com/api/meta/19"));
+        }
+
+        beginTest("searchSongs handles UTF-8 accents and direct songId");
+        {
+            MockSongsterrHttp mock;
+            omnitabs::SongsterrClientConfig cfg;
+            cfg.maxRetries = 1;
+            cfg.baseBackoffMs = 0;
+            omnitabs::SongsterrClient client(mock, cfg);
+
+            const std::string searchUrl = "https://www.songsterr.com/api/songs?pattern=Mot%C3%B6rhead&size=10";
+            mock.enqueue(searchUrl, 200,
+                         R"([{"songId":777,"title":"Canci)" "\xC3\xB3" R"(n de Prueba","artist":"Mot)" "\xC3\xB6" R"(rhead","hasPlayer":true,"defaultTrack":0,"tracks":[{"name":"Lead","instrument":"Distortion Guitar","instrumentId":30}]}])");
+
+            juce::String err;
+            const auto res = client.searchSongs(juce::String::fromUTF8("Motörhead"), 10, &err);
+            expect(err.isEmpty());
+            expectEquals(static_cast<int>(res.size()), 1);
+            expect(res[0].songId == 777);
+            expect(res[0].artist == juce::String::fromUTF8("Motörhead"));
+            expect(res[0].title == juce::String::fromUTF8("Canción de Prueba"));
+
+            mock.enqueue("https://www.songsterr.com/api/meta/888", 200,
+                         R"({"songId":888,"title":"Directo","artist":"Banda","hasPlayer":true,"defaultTrack":1,"tracks":[{"name":"Gtr","instrument":"Guitar","instrumentId":29}]})");
+            const auto directRes = client.searchSongs("https://www.songsterr.com/a/wsa/banda-tab-s888", 10, &err);
+            expectEquals(static_cast<int>(directRes.size()), 1);
+            expect(directRes[0].songId == 888);
+        }
+
+        beginTest("fetchSongBundle guards, ERR_ACCESS_POLICY retry, CDN fallback, and cancellation");
+        {
+            MockSongsterrHttp mock;
+            omnitabs::SongsterrClientConfig cfg;
+            cfg.maxRetries = 2;
+            cfg.baseBackoffMs = 0;
+            omnitabs::SongsterrClient client(mock, cfg);
+
+            // isBlocked guard
+            mock.enqueue("https://www.songsterr.com/api/meta/101", 200,
+                         R"({"songId":101,"isBlocked":true,"hasPlayer":true,"tracks":[{"name":"G"}]})");
+            const auto blocked = client.fetchSongBundle(101);
+            expect(!blocked.ok && blocked.errorCode == "SONG_BLOCKED");
+            expect(blocked.fallbackUrl.contains("tab-s101"));
+
+            // hasPlayer=false guard
+            mock.enqueue("https://www.songsterr.com/api/meta/102", 200,
+                         R"({"songId":102,"isBlocked":false,"hasPlayer":false,"tracks":[{"name":"G"}]})");
+            const auto noPlayer = client.fetchSongBundle(102);
+            expect(!noPlayer.ok && noPlayer.errorCode == "NO_PLAYER");
+
+            // empty tracks guard
+            mock.enqueue("https://www.songsterr.com/api/meta/103", 200,
+                         R"({"songId":103,"isBlocked":false,"hasPlayer":true,"tracks":[]})");
+            const auto noTracks = client.fetchSongBundle(103);
+            expect(!noTracks.ok && noTracks.errorCode == "NO_TRACKS");
+
+            // persistent ERR_ACCESS_POLICY returns fallbackUrl
+            mock.enqueue("https://www.songsterr.com/api/meta/104", 403, R"({"error":"ERR_ACCESS_POLICY"})");
+            mock.enqueue("https://www.songsterr.com/api/meta/104", 403, R"({"error":"ERR_ACCESS_POLICY"})");
+            mock.enqueue("https://www.songsterr.com/api/meta/104", 403, R"({"error":"ERR_ACCESS_POLICY"})");
+            const auto denied = client.fetchSongBundle(104);
+            expect(!denied.ok && denied.errorCode == "ERR_ACCESS_POLICY");
+            expect(denied.fallbackUrl == "https://www.songsterr.com/a/wsa/tab-s104");
+
+            // cooperative cancellation makes 0 HTTP calls
+            const int callsBeforeCancel = mock.totalCalls;
+            std::atomic<bool> cancelFlag { true };
+            const auto cancelled = client.fetchSongBundle(2000, &cancelFlag);
+            expect(!cancelled.ok && cancelled.cancelled && cancelled.errorCode == "CANCELLED");
+            expectEquals(mock.totalCalls, callsBeforeCancel);
+
+            // transient ERR_ACCESS_POLICY + primary CDN 403 -> fallback CDN 200 + video-points
+            mock.enqueue("https://www.songsterr.com/api/meta/2000", 403, R"({"error":"ERR_ACCESS_POLICY"})");
+            mock.enqueue("https://www.songsterr.com/api/meta/2000", 200,
+                         R"({"songId":2000,"revisionId":555,"image":"abc123","title":"Demo","artist":"Band","hasPlayer":true,"isBlocked":false,"defaultTrack":0,"tracks":[{"name":"Guitar","instrument":"Overdriven Guitar","instrumentId":29,"tuning":[64,59,55,50,45,40]}]})");
+            mock.enqueue("https://dqsljvtekg760.cloudfront.net/2000/555/abc123/0.json", 403, "");
+            mock.enqueue("https://d3d3l6a6rcgkaf.cloudfront.net/2000/555/abc123/0.json", 200,
+                         R"({"name":"Guitar","instrumentId":29,"measures":[{"signature":[4,4],"voices":[{"beats":[{"type":4,"notes":[{"string":0,"fret":5}]}]}]}]})");
+            mock.enqueue("https://www.songsterr.com/api/video-points/2000/555/list", 200,
+                         R"([{"videoId":"dQw4w9WgXcQ","status":"done","feature":"backing","points":[0.5,2.5,4.5]}])");
+
+            const auto okRes = client.fetchSongBundle(2000);
+            expect(okRes.ok && !okRes.cancelled);
+            expectEquals(static_cast<int>(okRes.tracks.size()), 1);
+            expectEquals(static_cast<int>(okRes.rawTrackJsons.size()), 1);
+            expect(!okRes.videoPointsJson.empty());
+
+            const auto payloadJson = omnitabs::SongsterrClient::buildWebConversionPayloadJson(okRes);
+            const auto payloadVar = juce::JSON::parse(payloadJson);
+            expect(payloadVar.isObject());
+            expectEquals(static_cast<int>(payloadVar.getProperty("songId", 0)), 2000);
+        }
+
+        beginTest("parseVideoPointsToSyncMap produces valid monotonic SyncMap and meta.videos fallback");
+        {
+            juce::String ytId;
+            omnitabs::SyncMap map;
+            const juce::String vpJson =
+                R"([{"videoId":"bad","status":"done","points":[0.1,1.0]},)"
+                R"({"videoId":"Hgt9y8wbxIk","status":"done","feature":"backing","points":[0.5, -1.0, 2.5, 2.5, 4.75]}])";
+
+            const bool ok = omnitabs::SongsterrClient::parseVideoPointsToSyncMap(
+                vpJson, "{}", "song_test_1", 120.0, ytId, map);
+            expect(ok);
+            expect(ytId == "Hgt9y8wbxIk");
+            expectEquals(static_cast<int>(map.getPoints().size()), 3);
+            expect(map.validate().ok);
+            expect(map.getPoints()[0].source == omnitabs::SyncPointSource::imported);
+            expectWithinAbsoluteError(map.getPoints()[0].mediaTimeMs, 500.0, 0.01);
+            expectWithinAbsoluteError(map.getPoints()[2].mediaTimeMs, 4750.0, 0.01);
+
+            // Fallback to meta.videos when video-points is empty
+            juce::String ytFallback;
+            omnitabs::SyncMap mapFallback;
+            const juce::String metaJson = R"({"videos":[{"status":"done","feature":"backing","videoId":"E0ozmU9cJDg"}]})";
+            const bool okFallback = omnitabs::SongsterrClient::parseVideoPointsToSyncMap(
+                "", metaJson, "song_test_2", 120.0, ytFallback, mapFallback);
+            expect(okFallback);
+            expect(ytFallback == "E0ozmU9cJDg");
+            expect(mapFallback.isEmpty());
+        }
+
+        beginTest("SongLibrary::findBySongsterrId provides 0-HTTP local cache hit preserving schema v2");
+        {
+            ScopedTempDir tmp;
+            AppPaths paths(tmp.get());
+            omnitabs::SongLibrary lib(paths);
+
+            const auto fakeScore = lib.getScoresDir().getChildFile("cached_455118.gp");
+            (void) fakeScore.getParentDirectory().createDirectory();
+            (void) fakeScore.replaceWithText("PK\x03\x04dummy");
+
+            omnitabs::SongLibraryEntry e;
+            e.id = "song_st_455118";
+            e.title = "Master of Puppets";
+            e.artist = "Metallica";
+            e.format = "gp";
+            e.managedScorePath = fakeScore.getFullPathName();
+            e.originalSourcePath = "songsterr://455118/10800938";
+            e.origin = "songsterr";
+            e.missingFile = false;
+            expect(lib.upsertEntry(e, true));
+
+            omnitabs::SongLibrary reloaded(paths);
+            expect(reloaded.load());
+            const auto hit = reloaded.findBySongsterrId(455118);
+            expect(hit.has_value());
+            expect(hit->id == "song_st_455118");
+            expect(!reloaded.findBySongsterrId(999999).has_value());
+        }
+    }
+};
+
 static OmniTabsSyncNoRegressionTests gOmniTabsSyncNoRegressionTests;
 static OmniTuneV050AuditTests gOmniTuneV050AuditTests;
 static StabilityAndRecoveryV050Tests gStabilityAndRecoveryV050Tests;
+static SongsterrImporterAndVideoPointsTests gSongsterrImporterAndVideoPointsTests;
 } // namespace omnitube::tests

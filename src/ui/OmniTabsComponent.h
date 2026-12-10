@@ -5,6 +5,8 @@
 #include "omnitabs/BulkLibraryImporter.h"
 #include "omnitabs/LocalAudioAligner.h"
 #include "omnitabs/SongLibrary.h"
+#include "omnitabs/SongsterrClient.h"
+#include "omnitabs/SongsterrHttpClient.h"
 #include "omnitabs/SoundFontManager.h"
 #include "omnitabs/SyncMap.h"
 #include "omnitabs/TabSearchProviders.h"
@@ -55,6 +57,7 @@ private:
     enum class LibraryFilter { all = 0, favorites = 1, queue = 2, missing = 3 };
 
     class TrackMixerRow;
+    class SongsterrSearchWindow;
 
     int getNumRows() override;
     void paintListBoxItem(int rowNumber, juce::Graphics& g, int width, int height, bool rowIsSelected) override;
@@ -80,6 +83,13 @@ private:
     void startBackgroundBulkImport(std::function<omnitabs::BulkImportSummary(omnitabs::SongLibrary&, const std::atomic<bool>&)> job,
                                    const juce::String& label);
     void cancelBulkImportIfRunning();
+
+    void openSongsterrSearchWindow();
+    void startSongsterrSearch(const juce::String& query);
+    void startSongsterrImport(int64_t songId, bool forceRefresh);
+    void cancelSongsterrIfRunning();
+    void triggerPendingSongsterrConversion();
+    void handleSongsterrConvertedEvent(const juce::DynamicObject& obj);
 
     void selectLocalAudioViaChooser();
     void applyYouTubeUrlOrId();
@@ -144,8 +154,9 @@ private:
 
     std::unique_ptr<juce::WebBrowserComponent> webView;
     std::unique_ptr<juce::FileChooser> activeChooser;
+    std::unique_ptr<SongsterrSearchWindow> songsterrWindow;
 
-    // Background threads (DTW aligner + bulk importer)
+    // Background threads (DTW aligner + bulk importer + optional Songsterr fetcher)
     std::atomic<bool> alignCancelFlag { false };
     std::atomic<bool> alignRunning { false };
     std::unique_ptr<std::thread> alignThread;
@@ -154,10 +165,20 @@ private:
     std::atomic<bool> bulkRunning { false };
     std::unique_ptr<std::thread> bulkThread;
 
+    std::atomic<bool> songsterrCancelFlag { false };
+    std::atomic<bool> songsterrRunning { false };
+    std::unique_ptr<std::thread> songsterrThread;
+    std::mutex pendingSongsterrMutex;
+    std::string pendingSongsterrPayloadJson;
+    std::optional<omnitabs::SongsterrFetchResult> pendingSongsterrResult;
+    uint64_t pendingSongsterrRequestId = 0;
+    bool pendingSongsterrConvert = false;
+
     // Top bar
     juce::TextEditor searchBox;
     juce::TextButton loadDemoButton;
     juce::TextButton loadQuartetButton;
+    juce::TextButton songsterrSearchButton;
     juce::ComboBox trackBox;
     juce::TextButton layoutToggleButton;
     juce::TextButton themeToggleButton;

@@ -532,6 +532,55 @@
       stopYtPolling();
       if (ytPlayer && typeof ytPlayer.stopVideo === "function") ytPlayer.stopVideo();
       ytDockEl.classList.add("hidden");
+    },
+
+    async convertSongsterrBundleUrl(url, requestId) {
+      let songId = 0;
+      let revisionId = "";
+      try {
+        if (!window.SongsterrConverter || !window.alphaTab) {
+          throw new Error("SongsterrConverter o alphaTab no estan disponibles en WebView2.");
+        }
+        const resp = await fetch(url, { cache: "no-store" });
+        if (!resp.ok) {
+          throw new Error("HTTP " + resp.status + " leyendo paquete Songsterr");
+        }
+        const bundle = await resp.json();
+        songId = Number(bundle && bundle.songId) || 0;
+        revisionId = String((bundle && bundle.revisionId) || "");
+
+        const score = window.SongsterrConverter.convertToScore(bundle.meta, bundle.rawTrackJsons, window.alphaTab);
+        const gpBytes = window.SongsterrConverter.exportToGp(score, window.alphaTab);
+        const u8 = gpBytes instanceof Uint8Array ? gpBytes : new Uint8Array(gpBytes);
+
+        // Chunked RFC 4648 Base64 encoding to avoid call-stack overflow on large .gp files
+        let binary = "";
+        const chunkSize = 0x8000;
+        for (let i = 0; i < u8.length; i += chunkSize) {
+          const slice = u8.subarray(i, Math.min(i + chunkSize, u8.length));
+          binary += String.fromCharCode.apply(null, slice);
+        }
+        const gpBase64 = btoa(binary);
+
+        emitToNative("songsterrConverted", {
+          requestId: Number(requestId) || 0,
+          ok: true,
+          songId,
+          revisionId,
+          gpBase64,
+          barCount: score && score.masterBars ? score.masterBars.length : 0,
+          trackCount: score && score.tracks ? score.tracks.length : 0,
+          tempo: (score && typeof score.tempo === "number" && score.tempo > 0) ? score.tempo : 120
+        });
+      } catch (err) {
+        emitToNative("songsterrConverted", {
+          requestId: Number(requestId) || 0,
+          ok: false,
+          songId,
+          revisionId,
+          error: (err && err.message) ? err.message : String(err)
+        });
+      }
     }
   };
 

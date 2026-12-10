@@ -2,6 +2,16 @@
 
 Todos los cambios relevantes del proyecto se registran aquí siguiendo [Semantic Versioning](https://semver.org/).
 
+## [Unreleased] — Rama `feat/omnitabs-songsterr` (2026-12-10)
+
+### Añadido
+- **Proveedor comunitario opcional Songsterr en OmniTabs (`ADR-0007`, Opción A sin SQLite)**:
+  - `src/omnitabs/SongsterrHttpClient.{h,cpp}`: cliente WinHTTP endurecido con HTTPS obligatorio, allowlist estricta de hosts (`www.songsterr.com` y CDNs CloudFront), límite de respuesta de 16 MB y cancelación cooperativa.
+  - `src/omnitabs/SongsterrClient.{h,cpp}`: búsqueda por texto/URL/`songId`, descarga `/api/meta` -> CloudFront (con fallback CDN) -> `/api/video-points`, decodificación UTF-8 segura, backoff cancelable, guardas `isBlocked`/`hasPlayer`/`tracks`/`ERR_ACCESS_POLICY` y conversión automática de `video-points` a `SyncMap` + `linkedYouTubeVideoId`.
+  - `assets/omnitabs/vendor/songsterr.js` (MIT, basado en `nparbs/tabplayer`) integrado en WebView2 + `window.OmniTabsBridge.convertSongsterrBundleUrl(...)` para exportar `.gp` e importarlo directamente en `SongLibrary` v2 (`SongLibrary::findBySongsterrId` para caché local 0-HTTP).
+  - Ventana no modal `SongsterrSearchWindow` (botón `+ Songsterr` en barra superior de OmniTabs) con botón de respaldo `Abrir en navegador`.
+  - Suite offline `SongsterrImporterAndVideoPointsTests` en `tests/CoreTests.cpp`.
+
 ## [0.5.0] — 2026-12-07 (Punto de recuperación consolidado)
 
 ### Corregido y optimizado (Miniauditoría v0.5.0)
