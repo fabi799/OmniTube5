@@ -40,3 +40,13 @@
   - Sonda local VST3 real (solo local, fuera de CTest): `.\build\Release\OmniTube5Vst3Probe.exe`
   - Empaquetado portable: `powershell -ExecutionPolicy Bypass -File .\scripts\package.ps1 -Config Release`
 - **Protocolo GitHub (§29, §31)**: una vez autenticada la cuenta (`gh auth login`) y verificada la identidad/privacidad del repositorio `OmniTube5` (`origin`), sincronizar hitos verificados mediante commits descriptivos y `push` sin `force push` ni cambios de visibilidad; reservar Releases estables a aprobación explícita. Si GitHub no está autenticado o disponible, continuar trabajando en Git local y conservar commits listos para sincronizar.
+
+## Reglas de Git y GitHub Actions (Límite de 0,5 GB)
+
+1. **Artefactos de GitHub Actions:**
+   - Todo paso con `actions/upload-artifact` debe declarar `retention-days` de forma explícita (máximo `1`–`3` días para CI/pruebas; preferiblemente `1` día; nunca dejar el valor por defecto de 90 días).
+   - No subir binarios, instaladores ni carpetas `build/` o `dist/` en pushes o PRs normales; reservar la subida de binarios pesados exclusivamente para tags/releases o ejecución manual (`workflow_dispatch` con confirmación explícita).
+2. **Higiene con Git y pushes:**
+   - Agrupar cambios relacionados antes de hacer `git push` para no disparar workflows de CI innecesarios en cada ajuste pequeño.
+   - En commits que solo modifiquen documentación (`.md`), comentarios o notas internas, incluir `[skip ci]` en el mensaje del commit para no consumir cuota ni almacenamiento de Actions.
+   - Asegurar que `.gitignore` excluye siempre binarios compilados, cachés y artefactos temporales (`build/`, `dist/`, `references/`, `PruebaIntegracion/`, etc.).
