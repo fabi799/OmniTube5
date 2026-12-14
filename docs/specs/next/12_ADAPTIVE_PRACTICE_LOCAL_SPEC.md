@@ -1,0 +1,33 @@
+# 12 — Entrenamiento adaptativo y plan de práctica local
+
+## Objetivo
+Usar resultados reales de fase 09 para detectar fragmentos problemáticos y sugerir ejercicios personalizados, manteniendo control humano. No necesita LLM ni nube; heurística explicable y datos locales primero. Sin evaluación fiable, modo manual con loops y registro de percepción, sin puntuaciones automáticas ficticias.
+
+## 1. Datos y calidad
+`PracticeSession`/`Attempt` orientativos: songId, revisionId, occurrenceId/rango, tempo/velocidad, backend, calibraciónId, notas esperadas/evaluables, aciertos pitch, error onset, cobertura, confianza, duración, fecha local y autoevaluación opcional. Persistencia en base actual con consentimiento, borrar/exportar, no audio por defecto. Separar modo mono/poly y versiones de algoritmo; no comparar sesiones con afinación/calibración distinta sin advertencia. No penalizar secciones no evaluadas ni usar notas indefinidas como error. Si cobertura baja o pocos intentos, mostrar datos insuficientes.
+
+## 2. Recomendador determinista inicial
+- Agrupar por compás/frase/loop, teniendo en cuenta repeticiones y marcadores. Métricas de dificultad relativas al propio historial: tasa de errores sobre evaluables, variabilidad temporal robusta, repetición del fallo, cobertura, velocidad. Ponderar recencia y tamaño de muestra, registrar fórmula y pesos; no inventar una métrica clínica ni ranking universal. Usar al menos N intentos/evaluables configurable (p. ej. 3 intentos y 10 notas evaluables) antes de sugerir. No usar una sola sesión ruidosa como tendencia.
+- Proponer un rango de 1–4 compases alrededor de la dificultad, velocidad reducida configurable, count-in, loop y objetivo concreto (pitch o ritmo). Aumentar en pasos pequeños tras N repeticiones con criterio de acierto/cobertura y tempo configurado; si hay errores persistentes, mantener o bajar. Valores orientativos: 5 % de velocidad y 3 intentos, usuario puede cambiar; límites min/max y nunca acelerar automáticamente sin opt-in. Mantener tono donde soportado, no aplicar stretch al vídeo fuera de API oficial.
+- Revisión espaciada simple por historial (p.ej. sugerir repasar fragmentos que no se han practicado recientemente), sin notificaciones ni tareas remotas. El usuario puede ignorar/editar/descartar recomendaciones y resetear historial. No imponer sesiones prolongadas ni penalizar descansos. Resumen por canción, progreso por velocidad, historial local, explicaciones («en 3 intentos, 4 notas tarde») únicamente con evidencia real.
+
+## 3. UI y arquitectura
+Dentro de OmniTabs/Práctica: botón «Practicar este fragmento», panel de recomendaciones con evidencia y selección, iniciar/pausar/terminar, velocidad y count-in claros. Reutilizar mixer, tempo y mapas de sync, no iniciar segundo transporte. Un motor puro de reglas testeable, fuera del hilo audio. No entrenar ni descargar modelo innecesario. Un modelo ligero local opcional solo si validado contra heurística y aporta beneficio, con consentimiento, licencia y 00; no depender de él. Mantener manual disponible offline.
+
+## 4. Pruebas y entrega
+Fixture sintético de historial con notas tardías, pitch incorrecto, baja confianza, pocos datos, mejora real, empeoramiento, tempo diferente, revisión cambiada, sesión cancelada; comprobar recomendación determinista y explicable. Test progresión min/max, loop y pausa, no acelerar sin permiso, respeto a baja cobertura, reset/export/borrado. Prueba offline y métricas de uso de recursos, no añadir red. Validar recomendaciones con sesiones del usuario cuando existan; no simular mejora real ni afirmar eficacia pedagógica probada. Entregar motor, UI, tests y manual breve de limitaciones. Si 09 no está verificada, entregar solo práctica manual y dejar adaptación automática pendiente.
+
+## Fuentes
+- https://alphatab.net/docs/reference/api/ — loops, posición, velocidad; versión real.
+- Especificaciones locales 01, 09 y PROJECT_SPEC (práctica/entrenador de velocidad); reutilizar primero.
+
+## Protocolo común (obligatorio)
+- Trabaja en la aplicación OmniTube 5 existente: mismo repositorio, instalador, perfiles, biblioteca y motor de audio. No crees otra aplicación. Consulta `00_LOCAL_FIRST.md`, `AGENTS.md`, `HANDOFF.md`, `ROADMAP.md` y únicamente las secciones pertinentes de `PROJECT_SPEC.md`, `OMNITABS_SPEC.md`, `OMNITABS_REFINEMENT_SPEC.md` y `REDESIGN_SPEC.md`. Si existe contradicción, conserva la seguridad y el comportamiento validado, registra la decisión y no sobrescribas datos.
+- Antes de editar, comprueba el estado de Git, inventaría lo realmente implementado, ejecuta baseline y protege cambios del usuario. Si ya existe el módulo, mejora solo las carencias; no lo dupliques. Trabaja por hitos pequeños; no termines tras presentar un plan.
+- Investiga las fuentes primarias indicadas y otras pertinentes; descarga solo repositorios necesarios en `references/` (excluido de Git), verifica revisión, licencia de código y pesos/datos por separado. Fija dependencias, no ejecutes scripts externos sin inspección ni instales drivers o paquetes globales sin autorización. No descargues grandes pesos ni modelos sin mostrar tamaño y obtener consentimiento. Sin servicios de IA remotos ni claves de API para inferencia.
+- No bloquees el callback de audio: nada de disco, red, locks contenciosos, inferencia, UI, carga de plugins o asignaciones evitables. Preserva ASIO/WASAPI, reloj y mapas de sincronía existentes; conserva niveles seguros y silencio ante fallo. Si una prueba requiere guitarra, interfaz o licencia real y no está disponible, márcala pendiente.
+- Actualiza `ROADMAP.md`, `HANDOFF.md`, `DECISIONS.md`, `TEST_REPORT.md`, `KNOWN_ISSUES.md`, `CHANGELOG.md` y avisos de terceros de forma selectiva. Registra comandos, resultados, condiciones, commit y límites. Commit/push de hitos verificados al remoto existente autorizado; nunca fuerces push ni subas modelos, audio, partituras, presets, cachés, secretos o datos personales. Stable solo con aprobación explícita conforme al protocolo original.
+- Define criterios verificables antes de cambiar código. Estados: VERIFIED (evidencia), IMPLEMENTED (sin validación completa), PARTIAL, FAILED, BLOCKED, PENDING, DEFERRED. No afirmes que compilar equivale a funcionar; no inventes medidas. Si hay bloqueo documenta y avanza con lo independiente. Compila y ejecuta pruebas pertinentes; release completa solo en fase 07.
+
+## Instrucción de ejecución
+Comienza ahora por el inventario y baseline de este módulo, ejecuta las tareas en orden, corrige regresiones y entrega evidencias y el siguiente paso en HANDOFF.md. No inicies automáticamente otra fase extensa ni publiques estable sin autorización.

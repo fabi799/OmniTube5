@@ -220,6 +220,7 @@ private:
     juce::TextButton mixSoloAccompBtn;
     juce::TextButton mixMuteAllBtn;
     juce::TextButton mixRestoreBtn;
+    juce::TextButton playThisTrackBtn;
     juce::Viewport mixerViewport;
     juce::Component mixerListContainer;
     std::vector<std::unique_ptr<TrackMixerRow>> mixerRows;

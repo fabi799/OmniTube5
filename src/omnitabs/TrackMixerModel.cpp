@@ -53,6 +53,10 @@ juce::String TrackMixerModel::gmProgramLabel(int program, bool isPercussion)
 void TrackMixerModel::setTracks(const std::vector<TrackMixState>& newTracks)
 {
     tracks = newTracks;
+    prePlayActive = false;
+    prePlayTargetIndex = -1;
+    prePlaySnapshot.clear();
+    lastLoadHadRevisionMismatch = false;
     for (size_t i = 0; i < tracks.size(); ++i)
     {
         tracks[i].trackIndex = static_cast<int>(i);
@@ -148,6 +152,9 @@ bool TrackMixerModel::isLikelyAccompaniment(const TrackMixState& t)
 
 MixPresetActionResult TrackMixerModel::restoreAll()
 {
+    prePlayActive = false;
+    prePlayTargetIndex = -1;
+    prePlaySnapshot.clear();
     for (auto& t : tracks)
     {
         t.muted = false;
@@ -155,6 +162,61 @@ MixPresetActionResult TrackMixerModel::restoreAll()
         t.volume = 1.0;
     }
     return { true, static_cast<int>(tracks.size()), juce::String::fromUTF8("Mezcla restaurada (todas las pistas activas al 100%).") };
+}
+
+MixPresetActionResult TrackMixerModel::playThisTrack(int trackIndex)
+{
+    if (trackIndex < 0 || trackIndex >= static_cast<int>(tracks.size()))
+    {
+        return { false, 0, juce::String::fromUTF8("Selecciona una pista válida para usar «Tocar esta pista».") };
+    }
+
+    if (!prePlayActive)
+    {
+        prePlaySnapshot.clear();
+        prePlaySnapshot.reserve(tracks.size());
+        for (const auto& t : tracks)
+            prePlaySnapshot.push_back({ t.stableTrackId, t.muted, t.solo });
+    }
+
+    for (size_t i = 0; i < tracks.size(); ++i)
+    {
+        tracks[i].solo = false;
+        tracks[i].muted = (static_cast<int>(i) == trackIndex);
+    }
+
+    prePlayActive = true;
+    prePlayTargetIndex = trackIndex;
+    return { true, 1,
+             juce::String::fromUTF8("Tocar esta pista activo: silenciada «")
+             + tracks[static_cast<size_t>(trackIndex)].name
+             + juce::String::fromUTF8("» (acompañamiento audible; tu guitarra sigue por AmpliTube).") };
+}
+
+MixPresetActionResult TrackMixerModel::restorePrePlayMix()
+{
+    if (!prePlayActive || prePlaySnapshot.empty())
+        return restoreAll();
+
+    int restored = 0;
+    for (size_t i = 0; i < tracks.size(); ++i)
+    {
+        for (const auto& prev : prePlaySnapshot)
+        {
+            if (prev.stableTrackId == tracks[i].stableTrackId)
+            {
+                tracks[i].muted = prev.muted;
+                tracks[i].solo = prev.solo;
+                ++restored;
+                break;
+            }
+        }
+    }
+
+    prePlayActive = false;
+    prePlayTargetIndex = -1;
+    prePlaySnapshot.clear();
+    return { true, restored, juce::String::fromUTF8("Mezcla previa restaurada.") };
 }
 
 MixPresetActionResult TrackMixerModel::muteAll()
@@ -215,6 +277,8 @@ juce::var TrackMixerModel::toVar() const
     auto root = std::make_unique<juce::DynamicObject>();
     root->setProperty("schemaVersion", kSchemaVersion);
     root->setProperty("masterSynthVolume", masterSynthVolume);
+    if (scoreRevisionHash.isNotEmpty())
+        root->setProperty("scoreRevisionHash", scoreRevisionHash);
 
     juce::Array<juce::var> arr;
     for (const auto& t : tracks)
@@ -240,9 +304,14 @@ juce::String TrackMixerModel::toAlphaTabBridgeJson() const
 
 bool TrackMixerModel::applySavedMixVar(const juce::var& savedVar)
 {
+    lastLoadHadRevisionMismatch = false;
     auto* root = savedVar.getDynamicObject();
     if (root == nullptr)
         return false;
+
+    const auto savedRev = root->getProperty("scoreRevisionHash").toString().trim();
+    if (savedRev.isNotEmpty() && scoreRevisionHash.isNotEmpty() && !savedRev.equalsIgnoreCase(scoreRevisionHash))
+        lastLoadHadRevisionMismatch = true;
 
     if (root->hasProperty("masterSynthVolume"))
         setMasterSynthVolume(static_cast<double>(root->getProperty("masterSynthVolume")));
@@ -307,8 +376,13 @@ bool TrackMixerModel::saveForSong(const AppPaths& paths, const juce::String& son
     return true;
 }
 
-bool TrackMixerModel::loadAndApplyForSong(const AppPaths& paths, const juce::String& songId, TrackMixerModel& model)
+bool TrackMixerModel::loadAndApplyForSong(const AppPaths& paths,
+                                          const juce::String& songId,
+                                          TrackMixerModel& model,
+                                          const juce::String& expectedRevisionHash)
 {
+    if (expectedRevisionHash.isNotEmpty())
+        model.setScoreRevisionHash(expectedRevisionHash);
     if (songId.isEmpty())
         return false;
     const auto f = getMixFile(paths, songId);

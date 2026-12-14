@@ -3357,8 +3357,150 @@ public:
     }
 };
 
+class OmniTabsClosureV060Tests final : public juce::UnitTest
+{
+public:
+    OmniTabsClosureV060Tests() : juce::UnitTest("OmniTabsClosureV060Tests", "OmniTabs") {}
+
+    void runTest() override
+    {
+        beginTest("TrackMixerModel::playThisTrack mutes only target track and restorePrePlayMix reverts cleanly");
+        {
+            omnitabs::TrackMixerModel mixer;
+            std::vector<omnitabs::TrackMixState> tracks(4);
+            tracks[0].name = "Lead Guitar";   tracks[0].gmProgram = 30;
+            tracks[1].name = "Rhythm Guitar"; tracks[1].gmProgram = 29;
+            tracks[2].name = "Electric Bass"; tracks[2].gmProgram = 33;
+            tracks[3].name = "Drum Kit";      tracks[3].isPercussion = true;
+            mixer.setTracks(tracks);
+
+            // Set a custom prior mix (Rhythm muted, Bass solo off)
+            mixer.setTrackMute(1, true);
+            expect(!mixer.isTrackEffectivelyAudible(1));
+            expect(mixer.isTrackEffectivelyAudible(0));
+
+            const auto playRes = mixer.playThisTrack(0);
+            expect(playRes.applied);
+            expect(mixer.isPlayThisTrackActive());
+            expect(!mixer.isTrackEffectivelyAudible(0)); // Lead muted so guitarist plays it via AmpliTube
+            expect(mixer.isTrackEffectivelyAudible(1));
+            expect(mixer.isTrackEffectivelyAudible(2));
+            expect(mixer.isTrackEffectivelyAudible(3));
+
+            const auto restoreRes = mixer.restorePrePlayMix();
+            expect(restoreRes.applied);
+            expect(!mixer.isPlayThisTrackActive());
+            expect(mixer.isTrackEffectivelyAudible(0));
+            expect(!mixer.isTrackEffectivelyAudible(1)); // Custom prior mute preserved
+            expect(mixer.isTrackEffectivelyAudible(2));
+            expect(mixer.isTrackEffectivelyAudible(3));
+        }
+
+        beginTest("TrackMixerModel detects scoreRevisionHash mismatch and safely remaps by stableTrackId");
+        {
+            ScopedTempDir tmp;
+            AppPaths paths(tmp.get());
+
+            omnitabs::TrackMixerModel m1;
+            std::vector<omnitabs::TrackMixState> t1(2);
+            t1[0].name = "Lead Guitar"; t1[0].gmProgram = 30;
+            t1[1].name = "Bass";        t1[1].gmProgram = 33;
+            m1.setTracks(t1);
+            m1.setScoreRevisionHash("rev_hash_v1");
+            m1.setTrackMute(0, true);
+            m1.setTrackVolume(1, 1.25);
+            expect(omnitabs::TrackMixerModel::saveForSong(paths, "song_rev_test", m1));
+
+            // Reload with SAME revision -> no mismatch
+            omnitabs::TrackMixerModel mSame;
+            mSame.setTracks(t1);
+            expect(omnitabs::TrackMixerModel::loadAndApplyForSong(paths, "song_rev_test", mSame, "rev_hash_v1"));
+            expect(!mSame.hadRevisionMismatchOnLastLoad());
+            expect(!mSame.isTrackEffectivelyAudible(0));
+            expectWithinAbsoluteError(mSame.getTracks()[1].volume, 1.25, 1e-6);
+
+            // Reload with DIFFERENT revision -> mismatch flagged, mix still safely remapped
+            omnitabs::TrackMixerModel mChanged;
+            mChanged.setTracks(t1);
+            expect(omnitabs::TrackMixerModel::loadAndApplyForSong(paths, "song_rev_test", mChanged, "rev_hash_v2"));
+            expect(mChanged.hadRevisionMismatchOnLastLoad());
+            expect(!mChanged.isTrackEffectivelyAudible(0));
+            expectWithinAbsoluteError(mChanged.getTracks()[1].volume, 1.25, 1e-6);
+        }
+
+        beginTest("BulkLibraryImporter parses .m3u/.m3u8 #EXTINF playlists into queue with local matching");
+        {
+            ScopedTempDir tmp;
+            AppPaths paths(tmp.get());
+            omnitabs::SongLibrary lib(paths);
+
+            omnitabs::SongLibraryEntry localSong;
+            localSong.id = "song_local_m3u_1";
+            localSong.artist = "Pink Floyd";
+            localSong.title = "Comfortably Numb";
+            localSong.format = "gp5";
+            localSong.variantGroupKey = omnitabs::SongLibrary::computeVariantGroupKey(localSong.artist, localSong.title);
+            expect(lib.upsertEntry(localSong, true));
+
+            const auto m3uFile = tmp.get().getChildFile("practice_set.m3u8");
+            const juce::String m3uContent =
+                "#EXTM3U\n"
+                "#EXTINF:382,Pink Floyd - Comfortably Numb\n"
+                "C:\\Music\\ignored_path_1.flac\n"
+                "#EXTINF:245,Dire Straits - Sultans of Swing\n"
+                "C:\\Music\\ignored_path_2.mp3\n";
+            expect(m3uFile.replaceWithText(m3uContent));
+
+            juce::String summary;
+            const int added = omnitabs::BulkLibraryImporter::importSongListToQueue(lib, m3uFile, summary);
+            expectEquals(added, 2);
+            expectEquals(static_cast<int>(lib.getQueue().size()), 2);
+            expect(lib.getQueue()[0].status == omnitabs::SongQueueStatus::matchedLocal);
+            expect(lib.getQueue()[0].linkedLocalSongId == "song_local_m3u_1");
+            expect(lib.getQueue()[1].artist == "Dire Straits");
+            expect(lib.getQueue()[1].title == "Sultans of Swing");
+            expect(lib.getQueue()[1].status == omnitabs::SongQueueStatus::pendingTab);
+        }
+
+        beginTest("SongLibrary 10,000-entry metadata benchmark (index + search without loading scores into RAM)");
+        {
+            ScopedTempDir tmp;
+            AppPaths paths(tmp.get());
+            omnitabs::SongLibrary lib(paths);
+
+            constexpr int kCount = 10000;
+            const double t0 = juce::Time::getMillisecondCounterHiRes();
+            for (int i = 0; i < kCount; ++i)
+            {
+                omnitabs::SongLibraryEntry e;
+                e.id = "meta_" + juce::String(i);
+                e.artist = (i == 7777) ? "Eric Johnson" : ("Band_" + juce::String(i % 250));
+                e.title = (i == 7777) ? "Cliffs of Dover" : ("Track_" + juce::String(i));
+                e.format = "gp5";
+                e.indexedInPlace = true;
+                (void) lib.upsertEntry(e, false);
+            }
+            const double insertMs = juce::Time::getMillisecondCounterHiRes() - t0;
+
+            const double t1 = juce::Time::getMillisecondCounterHiRes();
+            const auto hits = lib.search("Cliffs of Dover");
+            const double searchMs = juce::Time::getMillisecondCounterHiRes() - t1;
+
+            std::cout << "  [OmniTabs 10k Metadata Benchmark] N=" << kCount
+                      << " buildMs=" << juce::String(insertMs, 1)
+                      << " searchMs=" << juce::String(searchMs, 2) << "\n";
+
+            expectEquals(static_cast<int>(lib.getEntries().size()), kCount);
+            expectEquals(static_cast<int>(hits.size()), 1);
+            expect(hits[0].id == "meta_7777");
+            expect(searchMs < 500.0);
+        }
+    }
+};
+
 static OmniTabsSyncNoRegressionTests gOmniTabsSyncNoRegressionTests;
 static OmniTuneV050AuditTests gOmniTuneV050AuditTests;
 static StabilityAndRecoveryV050Tests gStabilityAndRecoveryV050Tests;
 static SongsterrImporterAndVideoPointsTests gSongsterrImporterAndVideoPointsTests;
+static OmniTabsClosureV060Tests gOmniTabsClosureV060Tests;
 } // namespace omnitube::tests

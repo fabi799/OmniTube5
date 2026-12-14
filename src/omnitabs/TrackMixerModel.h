@@ -58,11 +58,18 @@ public:
     // muted if t.muted || (anySolo && !t.solo).
     [[nodiscard]] bool isTrackEffectivelyAudible(int trackIndex) const noexcept;
 
+    void setScoreRevisionHash(const juce::String& sha256Hex) { scoreRevisionHash = sha256Hex.trim(); }
+    [[nodiscard]] const juce::String& getScoreRevisionHash() const noexcept { return scoreRevisionHash; }
+    [[nodiscard]] bool hadRevisionMismatchOnLastLoad() const noexcept { return lastLoadHadRevisionMismatch; }
+
     // Quick mix presets (strictly honest: never guesses when instrument/name is ambiguous)
     MixPresetActionResult restoreAll();
     MixPresetActionResult muteAll();
     MixPresetActionResult muteLeadGuitars();
     MixPresetActionResult soloAccompaniment();
+    MixPresetActionResult playThisTrack(int trackIndex);
+    MixPresetActionResult restorePrePlayMix();
+    [[nodiscard]] bool isPlayThisTrackActive() const noexcept { return prePlayActive; }
 
     // JSON persistence per songId (matches by stableTrackId first, index fallback safely clamped)
     [[nodiscard]] juce::var toVar() const;
@@ -70,7 +77,10 @@ public:
     bool applySavedMixVar(const juce::var& savedVar);
 
     static bool saveForSong(const AppPaths& paths, const juce::String& songId, const TrackMixerModel& model);
-    static bool loadAndApplyForSong(const AppPaths& paths, const juce::String& songId, TrackMixerModel& model);
+    static bool loadAndApplyForSong(const AppPaths& paths,
+                                    const juce::String& songId,
+                                    TrackMixerModel& model,
+                                    const juce::String& expectedRevisionHash = {});
 
     [[nodiscard]] static juce::String makeStableTrackId(int index, const juce::String& name);
     [[nodiscard]] static juce::String gmProgramLabel(int program, bool isPercussion);
@@ -79,8 +89,20 @@ private:
     static bool isLikelyLeadGuitar(const TrackMixState& t);
     static bool isLikelyAccompaniment(const TrackMixState& t);
 
+    struct PrePlayTrackState
+    {
+        juce::String stableTrackId;
+        bool muted = false;
+        bool solo = false;
+    };
+
     std::vector<TrackMixState> tracks;
     double masterSynthVolume = 0.85;
+    juce::String scoreRevisionHash;
+    bool lastLoadHadRevisionMismatch = false;
+    bool prePlayActive = false;
+    int prePlayTargetIndex = -1;
+    std::vector<PrePlayTrackState> prePlaySnapshot;
 };
 
 } // namespace omnitube::omnitabs

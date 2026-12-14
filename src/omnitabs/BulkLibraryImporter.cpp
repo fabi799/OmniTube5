@@ -495,6 +495,55 @@ int BulkLibraryImporter::importSongListToQueue(SongLibrary& library,
             }
         }
     }
+    else if (ext == ".m3u" || ext == ".m3u8")
+    {
+        auto lines = juce::StringArray::fromLines(text);
+        for (int i = 0; i < lines.size(); ++i)
+        {
+            const auto line = lines[i].trim();
+            if (!line.startsWithIgnoreCase("#EXTINF:"))
+                continue;
+            const int comma = line.indexOfChar(',');
+            if (comma < 0)
+                continue;
+            const auto display = line.substring(comma + 1).trim();
+            if (display.isEmpty())
+                continue;
+
+            SongQueueEntry q;
+            q.sourceListName = listFile.getFileName();
+            int sep = display.indexOf(" - ");
+            int sepLen = 3;
+            if (sep < 0)
+            {
+                sep = display.indexOf(juce::String::fromUTF8(" – "));
+                sepLen = juce::String::fromUTF8(" – ").length();
+            }
+            if (sep < 0)
+            {
+                sep = display.indexOf(juce::String::fromUTF8(" — "));
+                sepLen = juce::String::fromUTF8(" — ").length();
+            }
+
+            if (sep > 0)
+            {
+                q.artist = display.substring(0, sep).trim();
+                q.title = display.substring(sep + sepLen).trim();
+            }
+            else
+            {
+                q.title = display;
+            }
+
+            if (q.title.isNotEmpty())
+            {
+                const auto links = TabSearchProviders::buildAuthorizedExternalLinks(q.artist + " " + q.title);
+                if (!links.empty())
+                    q.externalUrl = links[0].url;
+                parsedItems.push_back(std::move(q));
+            }
+        }
+    }
     else
     {
         auto lines = juce::StringArray::fromLines(text);

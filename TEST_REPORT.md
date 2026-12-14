@@ -204,3 +204,14 @@ Registro real de comprobaciones, compilaciones y pruebas ejecutadas. Ningún res
 - **Rendimiento Release x64 (`dist\stable\OmniTube5.exe`)**: `BootMs = 1606 ms`, `IdleCpu = 0.19 %`, `WS = 137.66 MB`, `PrivRAM = 159.75 MB`, `VRAM Dedicada = 58.27 MB`, `VRAM Compartida = 3.79 MB`.
 - **Capturas sanitizadas `v0.5.0`**: `docs/screenshots/v0.5.0/1080p/` y `1440p/` (9 vistas c/u); `01_rig.png`, `03_omnitune.png` y `09_omnitabs.png` inspeccionadas visualmente confirmando `v0.5.0 (WASAPI+ASIO)`.
 - **Empaquetado `stable` y E2E**: `OmniTube5-0.5.0-win-x64-portable.zip` (`SHA-256: 523cf6e65a600cb0282ea0da06b46868204e07812b35990521dd6842bdb904fd`), `OmniTube5-0.5.0-win-x64-installer.zip` (`SHA-256: 91b6d5633d6ff47fe5507352b9077ed7525f7079cc70e5762e6fcc3b5ef4a630`), `update-manifest.json` (`SHA-256: 617f49301978a70d9291c9888c1b0ff927a43b5571d09230fc0a77874a68d642`); E2E `install.ps1` (instalación + reinstalación + rollback `0.5.0`) y `backup-userdata.ps1` (backup + restore) **PASS**.
+
+## Registro de pruebas — Cierre OmniTabs `NX-01` (`2026-12-14`, rama `develop`)
+
+- **Copia de seguridad previa (`scripts/backup-userdata.ps1 -Backup`)**: **PASS** (`OmniTube5-v0.5.0-userdata-20261214_033928.zip`, SHA-256 `033d863962df18a5239bcb5c7f0dd05c5df5f6e48f36ce450cde6b73814132fe`, guardado localmente fuera de Git).
+- **Compilación Release ASIO incremental (`scripts/build.ps1 -Config Release -EnableAsio -JuceDir .\references\JUCE`)**: **PASS** (`0` errores, `17 s`).
+- **Pruebas automatizadas (`scripts/test.ps1 -Config Release`)**: **75/75 suites PASS (`3.00 s`, `0` fallos)**, incluyendo las 4 sub-suites nuevas de `OmniTabsClosureV060Tests`:
+  - `TrackMixerModel::playThisTrack` / `restorePrePlayMix` sobre cuarteto de 4 pistas (`14` aserciones PASS).
+  - Detección de `scoreRevisionHash` distinto y remapeo seguro por `stableTrackId` (`9` aserciones PASS).
+  - Importación de playlist `.m3u8` con `#EXTINF:` y matching local (`9` aserciones PASS).
+  - Benchmark de metadatos `N = 10,000`: **`buildMs = 165.0 ms`**, **`searchMs = 15.66 ms`** (`4` aserciones PASS).
+- **Pendiente de verificación física**: escucha humana de SoundFonts SF3 / mezclador y pruebas físicas UMC204HD + guitarra real.

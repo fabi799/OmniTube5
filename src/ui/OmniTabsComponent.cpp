@@ -739,11 +739,40 @@ OmniTabsComponent::OmniTabsComponent(const AppPaths& paths,
     mixRestoreBtn.onClick = [this]
     {
         const auto res = mixerModel.restoreAll();
+        playThisTrackBtn.setButtonText("Tocar esta pista");
         updateStatus(res.summary);
         rebuildMixerRows();
         pushFullMixToWebAndSave();
     };
     addAndMakeVisible(mixRestoreBtn);
+
+    playThisTrackBtn.setButtonText("Tocar esta pista");
+    playThisTrackBtn.setTooltip(juce::String::fromUTF8("Silencia solo la pista seleccionada para tocar encima con AmpliTube (reversible)"));
+    playThisTrackBtn.onClick = [this]
+    {
+        if (transport.getSnapshot().mode != omnitabs::SyncClockMode::alphaTabSynth)
+        {
+            updateStatus(juce::String::fromUTF8("«Tocar esta pista» solo aplica en modo Sintetizador MIDI (audio estéreo/YouTube no separa pistas)."));
+            return;
+        }
+        if (mixerModel.isPlayThisTrackActive())
+        {
+            const auto res = mixerModel.restorePrePlayMix();
+            playThisTrackBtn.setButtonText("Tocar esta pista");
+            updateStatus(res.summary);
+        }
+        else
+        {
+            const int selIdx = std::max(0, trackBox.getSelectedItemIndex());
+            const auto res = mixerModel.playThisTrack(selIdx);
+            if (res.applied)
+                playThisTrackBtn.setButtonText("Restaurar mezcla");
+            updateStatus(res.summary);
+        }
+        rebuildMixerRows();
+        pushFullMixToWebAndSave();
+    };
+    addAndMakeVisible(playThisTrackBtn);
 
     mixerViewport.setViewedComponent(&mixerListContainer, false);
     mixerViewport.setScrollBarsShown(true, false);
@@ -1246,8 +1275,16 @@ void OmniTabsComponent::handleWebEvent(const juce::var& payload)
         }
 
         mixerModel.setTracks(newTracks);
+        playThisTrackBtn.setButtonText("Tocar esta pista");
         if (currentSong.has_value())
-            omnitabs::TrackMixerModel::loadAndApplyForSong(appPaths, currentSong->id, mixerModel);
+        {
+            mixerModel.setScoreRevisionHash(currentSong->scoreSha256Hex);
+            omnitabs::TrackMixerModel::loadAndApplyForSong(appPaths, currentSong->id, mixerModel, currentSong->scoreSha256Hex);
+            if (mixerModel.hadRevisionMismatchOnLastLoad())
+            {
+                updateStatus(juce::String::fromUTF8("Aviso: la revisión de la partitura cambió; mezcla remapeada por ID estable de pista."));
+            }
+        }
 
         masterSynthVolSlider.setValue(std::round(mixerModel.getMasterSynthVolume() * 100.0), juce::dontSendNotification);
         rebuildMixerRows();
@@ -1862,9 +1899,9 @@ void OmniTabsComponent::showBulkLibraryMoreMenu()
         else if (choice == 4)
         {
             safeThis->activeChooser = std::make_unique<juce::FileChooser>(
-                juce::String::fromUTF8("Importar lista de canciones / playlist (TXT, CSV, JSON)"),
+                juce::String::fromUTF8("Importar lista de canciones / playlist (TXT, CSV, JSON, M3U)"),
                 juce::File::getSpecialLocation(juce::File::userDocumentsDirectory),
-                "*.txt;*.csv;*.json");
+                "*.txt;*.csv;*.json;*.m3u;*.m3u8");
             safeThis->activeChooser->launchAsync(
                 juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
                 [safeThis](const juce::FileChooser& fc)
@@ -2493,7 +2530,7 @@ void OmniTabsComponent::resized()
     for (auto* c : std::initializer_list<juce::Component*>{
              &mixerModeBanner, &masterSynthVolLabel, &masterSynthVolSlider,
              &externalVolLabel, &externalVolSlider, &mixNoLeadBtn, &mixSoloAccompBtn,
-             &mixMuteAllBtn, &mixRestoreBtn, &mixerViewport })
+             &mixMuteAllBtn, &mixRestoreBtn, &playThisTrackBtn, &mixerViewport })
         c->setVisible(showMixer);
 
     for (auto* c : std::initializer_list<juce::Component*>{
@@ -2542,6 +2579,9 @@ void OmniTabsComponent::resized()
             mixMuteAllBtn.setBounds(pRow2.removeFromLeft(pRow2.getWidth() / 2 - 2));
             pRow2.removeFromLeft(4);
             mixRestoreBtn.setBounds(pRow2);
+            rightBar.removeFromTop(4);
+
+            playThisTrackBtn.setBounds(rightBar.removeFromTop(24));
             rightBar.removeFromTop(8);
 
             mixerViewport.setBounds(rightBar);
