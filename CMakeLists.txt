@@ -139,6 +139,10 @@ add_library(omnitube_core STATIC
     src/omnitabs/SongsterrClient.cpp
     src/omnitabs/SceneAutomation.h
     src/omnitabs/SceneAutomation.cpp
+    src/ai/LocalModelManager.h
+    src/ai/LocalModelManager.cpp
+    src/ai/LocalComputeService.h
+    src/ai/LocalComputeService.cpp
     src/audio/AudioEngine.h
     src/audio/AudioEngine.cpp
     third_party/pitch-detector-tuner/PitchDetector.h
@@ -296,6 +300,12 @@ if(OMNITUBE_SF_MSBASIC AND EXISTS "${OMNITUBE_SF_MSBASIC}")
     )
 endif()
 
+# Stage local-first AI worker script next to OmniTube5.exe (zero weights bundled)
+add_custom_command(TARGET OmniTube5 POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:OmniTube5>/ai_worker"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_CURRENT_SOURCE_DIR}/scripts/ai_worker.py" "$<TARGET_FILE_DIR:OmniTube5>/ai_worker/ai_worker.py"
+)
+
 # ---------------------------------------------------------------------------
 # OmniTube5ScanWorker — Isolated out-of-process VST3 plugin scanner (§8.2)
 # ---------------------------------------------------------------------------
@@ -339,7 +349,22 @@ if(OMNITUBE_BUILD_TESTS)
             omnitube_core
     )
 
-    add_dependencies(OmniTube5Tests OmniTube5ScanWorker)
+    add_executable(OmniTube5AiTestWorker
+        tests/AiTestWorkerMain.cpp
+    )
+
+    target_compile_definitions(OmniTube5AiTestWorker
+        PRIVATE
+            JUCE_STANDALONE_APPLICATION=0
+            JUCE_WEB_BROWSER=0
+    )
+
+    target_link_libraries(OmniTube5AiTestWorker
+        PRIVATE
+            juce::juce_core
+    )
+
+    add_dependencies(OmniTube5Tests OmniTube5ScanWorker OmniTube5AiTestWorker)
 
     add_test(NAME OmniTube5CoreTests COMMAND OmniTube5Tests)
 

@@ -94,6 +94,14 @@ AppSettingsData AppSettings::load() const
             data.inspectorVisible = static_cast<bool>(obj->getProperty("inspectorVisible"));
         if (obj->hasProperty("sidebarCollapsed"))
             data.sidebarCollapsed = static_cast<bool>(obj->getProperty("sidebarCollapsed"));
+        if (obj->hasProperty("customAiStorageDir"))
+            data.customAiStorageDir = obj->getProperty("customAiStorageDir").toString().trim();
+        if (obj->hasProperty("aiDevicePreference"))
+            data.aiDevicePreference = std::clamp(static_cast<int>(obj->getProperty("aiDevicePreference")), 0, 2);
+        if (obj->hasProperty("aiMaxCpuThreads"))
+            data.aiMaxCpuThreads = std::clamp(static_cast<int>(obj->getProperty("aiMaxCpuThreads")), 1, 16);
+        if (obj->hasProperty("aiCacheQuotaMb"))
+            data.aiCacheQuotaMb = std::clamp(static_cast<int>(obj->getProperty("aiCacheQuotaMb")), 256, 65536);
     }
 
     return data;
@@ -126,6 +134,10 @@ bool AppSettings::save(const AppSettingsData& data) const
     obj->setProperty("windowY", data.windowY);
     obj->setProperty("inspectorVisible", data.inspectorVisible);
     obj->setProperty("sidebarCollapsed", data.sidebarCollapsed);
+    obj->setProperty("customAiStorageDir", data.customAiStorageDir.trim());
+    obj->setProperty("aiDevicePreference", std::clamp(data.aiDevicePreference, 0, 2));
+    obj->setProperty("aiMaxCpuThreads", std::clamp(data.aiMaxCpuThreads, 1, 16));
+    obj->setProperty("aiCacheQuotaMb", std::clamp(data.aiCacheQuotaMb, 256, 65536));
 
     return RecoveryJournal::writeAtomicTextFile(getSettingsFile(), juce::JSON::toString(juce::var(obj.release()), false));
 }

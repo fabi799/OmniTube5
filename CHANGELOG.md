@@ -5,6 +5,11 @@ Todos los cambios relevantes del proyecto se registran aquí siguiendo [Semantic
 ## [Unreleased] — Rama `develop` (hacia `v0.6.0`, 2026-12-14)
 
 ### Añadido
+- **Infraestructura compartida de IA local (`NX-00`, `ADR-0009`, `00_LOCAL_FIRST.md`)**:
+  - `src/ai/LocalModelManager.{h,cpp}`: almacenamiento portable configurable (`AppSettingsData::customAiStorageDir`), `checkStorageHealth` (`GetDiskFreeSpaceExW` + prueba de escritura), catálogo opt-in (`htdemucs_6s`, candidato RoFormer), importación read-only atómica con `.part` y SHA-256, limpieza de caché y claves deterministas por contenido.
+  - `src/ai/LocalComputeService.{h,cpp}`: worker aislado por pipes anónimos Win32 + JSONL `protocolVersion = 1` (sin puertos de red ni shell), Windows Job Object (`KILL_ON_JOB_CLOSE`, cero procesos huérfanos), staging atómico `.tmp_<jobId>`, cola acotada (1 trabajo pesado) y prioridad al audio RT (`isAudioBusyCallback`).
+  - `scripts/ai_worker.py` (desplegado en `ai_worker/ai_worker.py`, modo offline forzado y liberación inmediata de VRAM), `scripts/setup-local-ai.ps1` (opt-in con `-AcceptDownload` para venv aislado Python 3.12 + PyTorch CUDA `cu128` Blackwell `sm_120` o `-CpuOnly`) y sub-pestaña **`IA Local`** en `Ajustes`.
+  - Suites `LocalAiModelManagerAndStorageTests` y `LocalComputeServiceIsolationTests` (`OmniTube5AiTestWorker.exe`); **80/80 suites Release PASS (`4.90 s`)**.
 - **Cierre de OmniTabs (`NX-01`, `01_OMNITABS_CIERRE_SPEC.md`)**:
   - Acción reversible **«Tocar esta pista»** (`TrackMixerModel::playThisTrack` / `restorePrePlayMix` + botón en `OmniTabsComponent`) para silenciar solo la pista seleccionada en modo sintetizador MIDI.
   - Seguimiento de revisión de partitura (`scoreRevisionHash`) en `TrackMixerModel` con advertencia explícita al remapear mezclas sobre una revisión modificada.

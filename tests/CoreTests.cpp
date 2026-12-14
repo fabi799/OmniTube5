@@ -3,6 +3,8 @@
 #include "advanced/MusicTheoryEngine.h"
 #include "advanced/PracticeMetricsAnalyzer.h"
 #include "advanced/ReampEngine.h"
+#include "ai/LocalComputeService.h"
+#include "ai/LocalModelManager.h"
 #include "amplitube/AmpliTubeLocator.h"
 #include "amplitube/PresetBackup.h"
 #include "amplitube/Vst3PluginHost.h"
@@ -3883,6 +3885,194 @@ public:
     }
 };
 
+class LocalAiModelManagerAndStorageTests final : public juce::UnitTest
+{
+public:
+    LocalAiModelManagerAndStorageTests() : juce::UnitTest("LocalAiModelManagerAndStorageTests", "LocalAI") {}
+
+    void runTest() override
+    {
+        beginTest("Portable storage health, SHA-256 model import/corrupt rejection, cleanup, cache key & AppSettings roundtrip");
+        {
+            ScopedTempDir tmp;
+            AppPaths paths(tmp.get());
+            const auto customAiDir = tmp.get().getChildFile("custom_ssd_ai");
+
+            // AppSettings AI portable fields roundtrip
+            AppSettings settings(paths);
+            AppSettingsData sd;
+            sd.customAiStorageDir = customAiDir.getFullPathName();
+            sd.aiDevicePreference = 2; // CPU fallback
+            sd.aiMaxCpuThreads = 6;
+            sd.aiCacheQuotaMb = 2048;
+            expect(settings.save(sd));
+            const auto loadedSd = settings.load();
+            expect(loadedSd.customAiStorageDir == customAiDir.getFullPathName());
+            expectEquals(loadedSd.aiDevicePreference, 2);
+            expectEquals(loadedSd.aiMaxCpuThreads, 6);
+            expectEquals(loadedSd.aiCacheQuotaMb, 2048);
+
+            // Storage health checks (valid dir, impossible required space, missing drive)
+            ai::LocalModelManager mgr(paths, customAiDir);
+            const auto okHealth = mgr.checkCurrentStorageHealth(1024);
+            expect(okHealth.driveAvailable && okHealth.writable && okHealth.meetsRequiredSpace);
+            expect(okHealth.freeBytes > 0);
+
+            const auto lowSpaceHealth = mgr.checkCurrentStorageHealth(1LL << 60);
+            expect(!lowSpaceHealth.meetsRequiredSpace);
+
+            // Deterministic content-addressed cache key
+            const auto k1 = ai::LocalModelManager::computeCacheKey("abc123", "htdemucs_6s", "v4", "{\"shifts\":1}", "1");
+            const auto k2 = ai::LocalModelManager::computeCacheKey("ABC123", "htdemucs_6s", "v4", "{\"shifts\":1}", "1");
+            const auto k3 = ai::LocalModelManager::computeCacheKey("abc123", "htdemucs_6s", "v4", "{\"shifts\":2}", "1");
+            expect(k1.length() == 64);
+            expect(k1 == k2);
+            expect(k1 != k3);
+
+            // Create synthetic read-only source model file
+            const auto srcModel = tmp.get().getChildFile("htdemucs_6s_synthetic.bin");
+            expect(srcModel.replaceWithText("SYNTHETIC_MODEL_WEIGHTS_PAYLOAD_001"));
+            juce::String err;
+            const auto expectedSha = ai::LocalModelManager::computeFileSha256Hex(srcModel, err);
+            expect(expectedSha.length() == 64);
+
+            // Reject mismatched SHA-256 without leaving .part behind
+            expect(!mgr.importLocalModelFile("htdemucs_6s", srcModel, "0000000000000000000000000000000000000000000000000000000000000000", err));
+            expect(mgr.getModelsDir().findChildFiles(juce::File::findFiles, true, "*.part").isEmpty());
+
+            // Accept valid SHA-256, verify manifest reload, integrity check, and remove
+            expect(mgr.importLocalModelFile("htdemucs_6s", srcModel, expectedSha, err));
+            expect(srcModel.existsAsFile()); // Original strictly preserved read-only
+            expect(mgr.verifyInstalledModel("htdemucs_6s", err));
+
+            ai::LocalModelManager reloaded(paths, customAiDir);
+            const auto desc = reloaded.findModelById("htdemucs_6s");
+            expect(desc.has_value() && desc->installed && desc->verifiedSha256 == expectedSha);
+
+            // Incomplete .part + cache cleanup
+            (void) mgr.getModelsDir().getChildFile("stale.part").replaceWithText("incomplete");
+            (void) mgr.getCacheDir().createDirectory();
+            (void) mgr.getCacheDir().getChildFile("cached_item.bin").replaceWithText("1234567890");
+            expect(mgr.cleanupIncompleteDownloads() >= 1);
+            int64_t freed = 0;
+            expect(mgr.clearCache(freed));
+            expect(freed >= 10);
+
+            expect(mgr.removeInstalledModel("htdemucs_6s", err));
+            const auto afterRemove = mgr.findModelById("htdemucs_6s");
+            expect(afterRemove.has_value() && !afterRemove->installed);
+        }
+    }
+};
+
+class LocalComputeServiceIsolationTests final : public juce::UnitTest
+{
+public:
+    LocalComputeServiceIsolationTests() : juce::UnitTest("LocalComputeServiceIsolationTests", "LocalAI") {}
+
+    void runTest() override
+    {
+        beginTest("Win32 pipes JSONL worker: completion + atomic staging, cancel, timeout, crash cleanup, audio-busy guard & RT coexistence");
+        {
+            const auto testExeDir = juce::File::getSpecialLocation(juce::File::currentExecutableFile).getParentDirectory();
+            const auto workerExe = testExeDir.getChildFile("OmniTube5AiTestWorker.exe");
+            expect(workerExe.existsAsFile());
+
+            ScopedTempDir tmp;
+            AppPaths paths(tmp.get());
+            ai::LocalComputeService service;
+            service.setWorkerCommand(workerExe);
+
+            // 1. Complete job with progress events + atomic staging + concurrent RT audio blocks
+            const auto outOkDir = tmp.get().getChildFile("out_ok");
+            ai::ComputeJobRequest reqOk;
+            reqOk.jobId = "job_complete_1";
+            reqOk.type = ai::ComputeJobType::stemSeparation;
+            reqOk.outputDir = outOkDir;
+            reqOk.modelId = "htdemucs_6s";
+            auto optsOk = std::make_unique<juce::DynamicObject>();
+            optsOk->setProperty("testMode", "complete");
+            reqOk.options = juce::var(optsOk.release());
+
+            AudioEngine engine(paths);
+            engine.setEmergencyMute(false);
+            std::vector<float> di(256, 0.2f), outL(256, 0.0f), outR(256, 0.0f);
+
+            int progressEvents = 0;
+            const auto resOk = service.runJob(reqOk, nullptr, [&](const ai::ComputeJobEvent& ev)
+            {
+                if (ev.state == ai::ComputeJobState::progress)
+                    ++progressEvents;
+                // Exercise RT audio path concurrently while worker is running
+                engine.processSyntheticBlockForTest(di.data(), outL.data(), outR.data(), 256);
+            });
+            expect(resOk.ok);
+            expect(resOk.finalState == ai::ComputeJobState::completed);
+            expect(progressEvents >= 2);
+            expectEquals(resOk.artifacts.size(), 1);
+            expect(juce::File(resOk.artifacts[0]).existsAsFile());
+            expect(!outOkDir.getChildFile(".tmp_job_complete_1").exists()); // Staging dir cleaned up
+
+            // 2. Cooperative cancel + Job Object termination (no orphan processes, no partial outputs)
+            const auto outCancelDir = tmp.get().getChildFile("out_cancel");
+            ai::ComputeJobRequest reqCancel = reqOk;
+            reqCancel.jobId = "job_cancel_1";
+            reqCancel.outputDir = outCancelDir;
+            auto optsCancel = std::make_unique<juce::DynamicObject>();
+            optsCancel->setProperty("testMode", "slow_cancel");
+            reqCancel.options = juce::var(optsCancel.release());
+
+            std::atomic<bool> cancelFlag { false };
+            std::thread triggerCancel([&]
+            {
+                std::this_thread::sleep_for(std::chrono::milliseconds(150));
+                cancelFlag.store(true, std::memory_order_release);
+            });
+            const auto resCancel = service.runJob(reqCancel, &cancelFlag);
+            if (triggerCancel.joinable()) triggerCancel.join();
+            expect(!resCancel.ok);
+            expect(resCancel.finalState == ai::ComputeJobState::cancelled);
+            expect(!outCancelDir.getChildFile(".tmp_job_cancel_1").exists());
+
+            // 3. Timeout enforcement + Job Object termination
+            const auto outTimeoutDir = tmp.get().getChildFile("out_timeout");
+            ai::ComputeJobRequest reqTimeout = reqOk;
+            reqTimeout.jobId = "job_timeout_1";
+            reqTimeout.outputDir = outTimeoutDir;
+            reqTimeout.timeoutMs = 500;
+            auto optsTimeout = std::make_unique<juce::DynamicObject>();
+            optsTimeout->setProperty("testMode", "timeout_hang");
+            reqTimeout.options = juce::var(optsTimeout.release());
+
+            const auto resTimeout = service.runJob(reqTimeout);
+            expect(!resTimeout.ok);
+            expect(resTimeout.finalState == ai::ComputeJobState::failed);
+            expect(resTimeout.errorMessage.containsIgnoreCase("timeout"));
+            expect(!outTimeoutDir.getChildFile(".tmp_job_timeout_1").exists());
+
+            // 4. Abrupt crash leaves zero partial artifacts visible in outputDir
+            const auto outCrashDir = tmp.get().getChildFile("out_crash");
+            ai::ComputeJobRequest reqCrash = reqOk;
+            reqCrash.jobId = "job_crash_1";
+            reqCrash.outputDir = outCrashDir;
+            auto optsCrash = std::make_unique<juce::DynamicObject>();
+            optsCrash->setProperty("testMode", "partial_crash");
+            reqCrash.options = juce::var(optsCrash.release());
+
+            const auto resCrash = service.runJob(reqCrash);
+            expect(!resCrash.ok);
+            expect(resCrash.finalState == ai::ComputeJobState::failed);
+            expect(outCrashDir.findChildFiles(juce::File::findFiles, true).isEmpty());
+
+            // 5. Audio-busy priority guard defers heavy job cleanly
+            service.setAudioBusyCallback([]() { return true; });
+            const auto resBusy = service.runJob(reqOk);
+            expect(!resBusy.ok);
+            expect(resBusy.errorMessage.containsIgnoreCase("audio"));
+        }
+    }
+};
+
 static OmniTabsSyncNoRegressionTests gOmniTabsSyncNoRegressionTests;
 static OmniTuneV050AuditTests gOmniTuneV050AuditTests;
 static StabilityAndRecoveryV050Tests gStabilityAndRecoveryV050Tests;
@@ -3891,4 +4081,6 @@ static OmniTabsClosureV060Tests gOmniTabsClosureV060Tests;
 static SceneAutomationModelAndPersistenceTests gSceneAutomationModelAndPersistenceTests;
 static SceneAutomationTimingAndPolicyTests gSceneAutomationTimingAndPolicyTests;
 static SceneAutomationVst3AndMidiSafetyTests gSceneAutomationVst3AndMidiSafetyTests;
+static LocalAiModelManagerAndStorageTests gLocalAiModelManagerAndStorageTests;
+static LocalComputeServiceIsolationTests gLocalComputeServiceIsolationTests;
 } // namespace omnitube::tests

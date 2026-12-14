@@ -56,6 +56,7 @@ juce::File AppPaths::getPracticeDir() const { return userDataRoot.getChildFile("
 juce::File AppPaths::getRecordingsDir() const { return userDataRoot.getChildFile("recordings"); }
 juce::File AppPaths::getUpdatesDir() const { return userDataRoot.getChildFile("updates"); }
 juce::File AppPaths::getOmniTabsDir() const { return userDataRoot.getChildFile("omnitabs"); }
+juce::File AppPaths::getDefaultAiRootDir() const { return userDataRoot.getChildFile("ai"); }
 
 bool AppPaths::ensureUserDirectoriesExist() const
 {

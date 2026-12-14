@@ -486,6 +486,13 @@ MainComponent::MainComponent(const AppPaths& paths,
         if (auto* app = juce::JUCEApplication::getInstance())
             app->systemRequestedQuit();
     };
+    settingsComponent.onAiSettingsChanged = [this](const juce::String& customAiStorageDir, int devicePref, int maxCpuThreads)
+    {
+        settingsData.customAiStorageDir = customAiStorageDir;
+        settingsData.aiDevicePreference = std::clamp(devicePref, 0, 2);
+        settingsData.aiMaxCpuThreads = std::clamp(maxCpuThreads, 1, 16);
+        (void) appSettings.save(settingsData);
+    };
 
     audioEngine.getMidiController().onActionTriggered = [this](advanced::MidiAction act, int sceneSlot)
     {

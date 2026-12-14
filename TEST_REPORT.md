@@ -225,3 +225,14 @@ Registro real de comprobaciones, compilaciones y pruebas ejecutadas. Ningún res
   - `SceneAutomationVst3AndMidiSafetyTests`: **100 transiciones automatizadas consecutivas** (`50` MIDI PC/CC vía FIFO SPSC lock-free + `50` snapshots VST3 precargados en RAM), latencia sintética `p50 = 2.00 ms / p95 = 2.00 ms / max = 2.00 ms`, `0` duplicados, `0` NaN/clipping, `emergencyMute` preservado y techo de ganancia seguro `<= 0.50` (`77,120` aserciones PASS).
 - **Sonda local VST3 real (`.\build\Release\OmniTube5Vst3Probe.exe`)**: **PASS** contra `AmpliTube 5` v5.11.0 (`13,752` bytes estado opaco, `finite = true`, `deltaRMS = 0.00 dB`).
 - **Pendiente de verificación física**: audición manual de transiciones de escenas en vivo con AmpliTube 5 + Behringer UMC204HD + guitarra real a volumen seguro.
+
+## Registro de pruebas — Infraestructura compartida de IA local `NX-00` (`2026-12-14`, rama `develop`)
+
+- **Diagnóstico de hardware local**: `NVIDIA GeForce RTX 5070` (`12,227 MiB` VRAM, driver `621.47`, CUDA UMD `13.5`, Compute Capability `12.0` Blackwell `sm_120`), `E:\` `431.3 GB` libres, `uv 0.13.15` detectado.
+- **Compilación Release ASIO incremental (`scripts/build.ps1 -Config Release -EnableAsio -JuceDir .\references\JUCE`)**: **PASS** (`0` errores, `37 s`, `ai_worker\ai_worker.py` desplegado junto a `OmniTube5.exe`).
+- **Pruebas automatizadas (`scripts/test.ps1 -Config Release`)**: **80/80 suites PASS (`4.90 s`, `0` fallos)**, incluyendo:
+  - `LocalAiModelManagerAndStorageTests` (`24` aserciones PASS): `AppSettings` IA portable roundtrip, `checkStorageHealth` (espacio libre/permisos/espacio insuficiente), `computeCacheKey`, importación read-only verificada por SHA-256, rechazo de hash corrupto sin residuos `.part`, recarga de manifiesto y limpieza de caché.
+  - `LocalComputeServiceIsolationTests` (`19` aserciones PASS contra `OmniTube5AiTestWorker.exe` real): pipes Win32 JSONL v1, progreso + staging atómico, cancelación cooperativa + Windows Job Object sin huérfanos, timeout forzado, crash sin resultados parciales, guardia `isAudioBusyCallback` y coexistencia con bloques RT de `AudioEngine`.
+- **Sonda local VST3 real (`.\build\Release\OmniTube5Vst3Probe.exe`)**: **PASS** contra `AmpliTube 5` v5.11.0 (`deltaRMS = 0.00 dB`).
+- **Validación en seco de scripts IA**: `scripts/ai_worker.py` (`probeHardware` JSONL v1 PASS sin descargas) y `scripts/setup-local-ai.ps1 -AiRootDir "E:\OmniTube5_AI"` sin `-AcceptDownload` (modo solo lectura verificado, `0` descargas).
+- **Pendiente de consentimiento del usuario**: ejecutar `scripts/setup-local-ai.ps1 -AiRootDir "E:\OmniTube5_AI" -AcceptDownload` (~2.6 GB PyTorch `cu128` aislado) para completar la verificación real de tensor en RTX 5070 `sm_120` y avanzar a `NX-03` (separación local de stems).

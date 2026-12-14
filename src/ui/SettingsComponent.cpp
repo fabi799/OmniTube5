@@ -7,7 +7,8 @@ SettingsComponent::SettingsComponent(const AppPaths& paths,
                                      const AmpliTubeInstallationInfo& info)
     : appPaths(paths),
       ampliTubeInfo(info),
-      updateManager(paths)
+      updateManager(paths),
+      localModelManager(paths)
 {
     // -----------------------------------------------------------------------
     // Sub-tab 1: General y Diagnóstico
@@ -281,10 +282,130 @@ SettingsComponent::SettingsComponent(const AppPaths& paths,
 
     refreshRollbackList();
 
+    // =========================================================================
+    // Sub-tab 3: IA Local (00_LOCAL_FIRST.md)
+    // =========================================================================
+    aiSectionLabel.setText(juce::String::fromUTF8("INFRAESTRUCTURA IA LOCAL (100 % OFFLINE, OPT-IN, CERO SUBIDA DE AUDIO)"), juce::dontSendNotification);
+    aiSectionLabel.setFont(juce::FontOptions(14.0f, juce::Font::bold));
+    aiSectionLabel.setColour(juce::Label::textColourId, colors::kAmber);
+    aiTab.addAndMakeVisible(aiSectionLabel);
+
+    aiStorageLabel.setText(juce::String::fromUTF8("Carpeta de modelos y cachés IA (compatible con SSD secundario):"), juce::dontSendNotification);
+    aiTab.addAndMakeVisible(aiStorageLabel);
+
+    aiStorageEditor.setReadOnly(true);
+    aiStorageEditor.setTextToShowWhenEmpty(appPaths.getDefaultAiRootDir().getFullPathName(), colors::kTextSecondary);
+    aiTab.addAndMakeVisible(aiStorageEditor);
+
+    aiBrowseStorageButton.setButtonText("Elegir carpeta...");
+    aiBrowseStorageButton.onClick = [this]
+    {
+        activeChooser = std::make_unique<juce::FileChooser>(
+            juce::String::fromUTF8("Elegir carpeta de almacenamiento para modelos y caché IA"),
+            localModelManager.getAiRootDir());
+        activeChooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories,
+                                   [this](const juce::FileChooser& fc)
+        {
+            const auto dir = fc.getResult();
+            if (dir == juce::File()) return;
+            aiStorageEditor.setText(dir.getFullPathName(), juce::dontSendNotification);
+            localModelManager.setCustomAiRootDir(dir);
+            emitAiSettings();
+            refreshAiStatusAndModels();
+        });
+    };
+    aiTab.addAndMakeVisible(aiBrowseStorageButton);
+
+    aiResetStorageButton.setButtonText("Por defecto");
+    aiResetStorageButton.onClick = [this]
+    {
+        aiStorageEditor.clear();
+        localModelManager.setCustomAiRootDir({});
+        emitAiSettings();
+        refreshAiStatusAndModels();
+    };
+    aiTab.addAndMakeVisible(aiResetStorageButton);
+
+    aiStorageHealthLabel.setFont(juce::FontOptions(12.0f));
+    aiStorageHealthLabel.setColour(juce::Label::textColourId, colors::kTextSecondary);
+    aiTab.addAndMakeVisible(aiStorageHealthLabel);
+
+    aiDeviceLabel.setText("Dispositivo preferido:", juce::dontSendNotification);
+    aiTab.addAndMakeVisible(aiDeviceLabel);
+
+    aiDeviceBox.addItem("Auto (GPU RTX / CPU fallback)", 1);
+    aiDeviceBox.addItem("Solo GPU (CUDA Blackwell sm_120)", 2);
+    aiDeviceBox.addItem("Solo CPU (fallback seguro)", 3);
+    aiDeviceBox.setSelectedId(1, juce::dontSendNotification);
+    aiDeviceBox.onChange = [this] { emitAiSettings(); };
+    aiTab.addAndMakeVisible(aiDeviceBox);
+
+    aiThreadsLabel.setText("Hilos CPU:", juce::dontSendNotification);
+    aiTab.addAndMakeVisible(aiThreadsLabel);
+
+    for (int t : { 1, 2, 4, 6, 8, 12, 16 })
+        aiThreadsBox.addItem(juce::String(t) + " hilos", t);
+    aiThreadsBox.setSelectedId(4, juce::dontSendNotification);
+    aiThreadsBox.onChange = [this] { emitAiSettings(); };
+    aiTab.addAndMakeVisible(aiThreadsBox);
+
+    aiProbeButton.setButtonText("Diagnosticar GPU / Runtime");
+    aiProbeButton.onClick = [this] { refreshAiStatusAndModels(); };
+    aiTab.addAndMakeVisible(aiProbeButton);
+
+    aiModelSelectBox.setTextWhenNothingSelected("Catálogo de modelos...");
+    aiTab.addAndMakeVisible(aiModelSelectBox);
+
+    aiImportModelButton.setButtonText("Importar modelo local...");
+    aiImportModelButton.onClick = [this]
+    {
+        const auto& cat = localModelManager.getCatalog();
+        const int idx = aiModelSelectBox.getSelectedItemIndex();
+        if (idx < 0 || idx >= static_cast<int>(cat.size()))
+            return;
+        const auto modelId = cat[static_cast<size_t>(idx)].id;
+        activeChooser = std::make_unique<juce::FileChooser>(
+            juce::String::fromUTF8("Importar archivo de pesos local para ") + modelId,
+            juce::File::getSpecialLocation(juce::File::userDocumentsDirectory));
+        activeChooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                                   [this, modelId](const juce::FileChooser& fc)
+        {
+            const auto f = fc.getResult();
+            if (!f.existsAsFile()) return;
+            juce::String err;
+            const bool ok = localModelManager.importLocalModelFile(modelId, f, {}, err);
+            refreshAiStatusAndModels();
+            if (!ok)
+                aiStorageHealthLabel.setText("Error importando modelo: " + err, juce::dontSendNotification);
+        });
+    };
+    aiTab.addAndMakeVisible(aiImportModelButton);
+
+    aiClearCacheButton.setButtonText(juce::String::fromUTF8("Limpiar caché IA"));
+    aiClearCacheButton.onClick = [this]
+    {
+        int64_t freed = 0;
+        (void) localModelManager.cleanupIncompleteDownloads();
+        (void) localModelManager.clearCache(freed);
+        refreshAiStatusAndModels();
+        aiStorageHealthLabel.setText(juce::String::fromUTF8("Caché IA limpiada (")
+                                     + juce::String(static_cast<double>(freed) / (1024.0 * 1024.0), 2) + " MB liberados).",
+                                     juce::dontSendNotification);
+    };
+    aiTab.addAndMakeVisible(aiClearCacheButton);
+
+    aiDiagnosticsBox.setMultiLine(true);
+    aiDiagnosticsBox.setReadOnly(true);
+    aiDiagnosticsBox.setFont(juce::FontOptions(juce::Font::getDefaultMonospacedFontName(), 12.0f, juce::Font::plain));
+    aiTab.addAndMakeVisible(aiDiagnosticsBox);
+
     subTabs.setTabBarDepth(28);
     subTabs.addTab(juce::String::fromUTF8("General y Diagnóstico"), colors::kBackground, &generalTab, false);
     subTabs.addTab(juce::String::fromUTF8("Actualizaciones y Rendimiento"), colors::kBackground, &updatesTab, false);
+    subTabs.addTab("IA Local", colors::kBackground, &aiTab, false);
     addAndMakeVisible(subTabs);
+
+    refreshAiStatusAndModels();
 }
 
 SettingsComponent::~SettingsComponent()
@@ -653,6 +774,18 @@ void SettingsComponent::syncFromState(const AppSettingsData& settings,
     if (checkOnStartupToggle.getToggleState() != settings.checkUpdatesOnStartup)
         checkOnStartupToggle.setToggleState(settings.checkUpdatesOnStartup, juce::dontSendNotification);
 
+    if (aiStorageEditor.getText() != settings.customAiStorageDir)
+    {
+        aiStorageEditor.setText(settings.customAiStorageDir, juce::dontSendNotification);
+        localModelManager.setCustomAiRootDir(
+            settings.customAiStorageDir.isNotEmpty() ? juce::File(settings.customAiStorageDir) : juce::File());
+    }
+    const int desiredDevId = std::clamp(settings.aiDevicePreference + 1, 1, 3);
+    if (aiDeviceBox.getSelectedId() != desiredDevId)
+        aiDeviceBox.setSelectedId(desiredDevId, juce::dontSendNotification);
+    if (aiThreadsBox.getSelectedId() != settings.aiMaxCpuThreads)
+        aiThreadsBox.setSelectedId(settings.aiMaxCpuThreads, juce::dontSendNotification);
+
     if (installOnExitToggle.getToggleState() != settings.installUpdatesOnExit)
         installOnExitToggle.setToggleState(settings.installUpdatesOnExit, juce::dontSendNotification);
 
@@ -816,10 +949,96 @@ void SettingsComponent::layoutUpdatesTab()
     releaseNotesBox.setBounds(b);
 }
 
+void SettingsComponent::emitAiSettings()
+{
+    if (onAiSettingsChanged != nullptr)
+    {
+        const int devPref = std::clamp(aiDeviceBox.getSelectedId() - 1, 0, 2);
+        const int threads = std::clamp(aiThreadsBox.getSelectedId() > 0 ? aiThreadsBox.getSelectedId() : 4, 1, 16);
+        onAiSettingsChanged(aiStorageEditor.getText().trim(), devPref, threads);
+    }
+}
+
+void SettingsComponent::refreshAiStatusAndModels()
+{
+    localModelManager.refreshCatalog();
+    const auto health = localModelManager.checkCurrentStorageHealth();
+    if (health.driveAvailable && health.writable)
+    {
+        aiStorageHealthLabel.setText(
+            "Almacenamiento OK: " + health.rootDir.getFullPathName() + " ("
+            + juce::String(static_cast<double>(health.freeBytes) / (1024.0 * 1024.0 * 1024.0), 1) + " GB libres)",
+            juce::dontSendNotification);
+    }
+    else
+    {
+        aiStorageHealthLabel.setText("AVISO: " + health.errorMessage, juce::dontSendNotification);
+    }
+
+    const int prevSel = aiModelSelectBox.getSelectedItemIndex();
+    aiModelSelectBox.clear(juce::dontSendNotification);
+    const auto& cat = localModelManager.getCatalog();
+    for (size_t i = 0; i < cat.size(); ++i)
+        aiModelSelectBox.addItem(cat[i].displayName + " (~" + juce::String(cat[i].approxSizeMb) + " MB)", static_cast<int>(i) + 1);
+    if (!cat.empty())
+        aiModelSelectBox.setSelectedItemIndex(std::clamp(prevSel, 0, static_cast<int>(cat.size()) - 1), juce::dontSendNotification);
+
+    const auto probe = ai::LocalComputeService::probeHostHardwareBasic(localModelManager.getVenvDir());
+    juce::String txt = probe.summaryText;
+    txt += "\n\n--- CATALOGO DE MODELOS LOCALES (OPT-IN) ---\n";
+    for (const auto& m : cat)
+    {
+        txt += "- " + m.id + " (" + m.license + ", ~" + juce::String(m.approxSizeMb) + " MB): " + m.statusMessage + "\n";
+    }
+    txt += "\nPara instalar el entorno aislado PyTorch CUDA cu128 (RTX 5070 sm_120) con consentimiento:\n";
+    txt += "  powershell -ExecutionPolicy Bypass -File .\\scripts\\setup-local-ai.ps1 -AiRootDir \""
+         + localModelManager.getAiRootDir().getFullPathName() + "\" -AcceptDownload\n";
+    aiDiagnosticsBox.setText(txt, juce::dontSendNotification);
+}
+
+void SettingsComponent::layoutAiTab()
+{
+    auto b = aiTab.getLocalBounds().reduced(14, 12);
+    aiSectionLabel.setBounds(b.removeFromTop(20));
+    b.removeFromTop(8);
+    aiStorageLabel.setBounds(b.removeFromTop(18));
+    b.removeFromTop(4);
+    auto stRow = b.removeFromTop(26);
+    aiResetStorageButton.setBounds(stRow.removeFromRight(96));
+    stRow.removeFromRight(6);
+    aiBrowseStorageButton.setBounds(stRow.removeFromRight(120));
+    stRow.removeFromRight(6);
+    aiStorageEditor.setBounds(stRow);
+    b.removeFromTop(4);
+    aiStorageHealthLabel.setBounds(b.removeFromTop(20));
+    b.removeFromTop(10);
+
+    auto devRow = b.removeFromTop(26);
+    aiDeviceLabel.setBounds(devRow.removeFromLeft(136));
+    aiDeviceBox.setBounds(devRow.removeFromLeft(230));
+    devRow.removeFromLeft(14);
+    aiThreadsLabel.setBounds(devRow.removeFromLeft(70));
+    aiThreadsBox.setBounds(devRow.removeFromLeft(96));
+    devRow.removeFromLeft(14);
+    aiProbeButton.setBounds(devRow.removeFromLeft(180));
+    b.removeFromTop(10);
+
+    auto modRow = b.removeFromTop(26);
+    aiModelSelectBox.setBounds(modRow.removeFromLeft(340));
+    modRow.removeFromLeft(8);
+    aiImportModelButton.setBounds(modRow.removeFromLeft(160));
+    modRow.removeFromLeft(8);
+    aiClearCacheButton.setBounds(modRow.removeFromLeft(130));
+    b.removeFromTop(10);
+
+    aiDiagnosticsBox.setBounds(b);
+}
+
 void SettingsComponent::resized()
 {
     subTabs.setBounds(getLocalBounds());
     layoutGeneralTab();
     layoutUpdatesTab();
+    layoutAiTab();
 }
 } // namespace omnitube::ui

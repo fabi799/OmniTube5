@@ -1,5 +1,7 @@
 #pragma once
 
+#include "ai/LocalComputeService.h"
+#include "ai/LocalModelManager.h"
 #include "amplitube/AmpliTubeLocator.h"
 #include "audio/AudioEngine.h"
 #include "core/AppPaths.h"
@@ -46,9 +48,15 @@ public:
     std::function<updater::UpdateSafetyGuard::ActivitySnapshot()> onQueryUpdateActivity;
     std::function<void()> onRequestRestartForUpdate;
 
+    // Local-First AI settings callback (00_LOCAL_FIRST.md)
+    std::function<void(const juce::String& customAiStorageDir, int devicePref, int maxCpuThreads)> onAiSettingsChanged;
+
 private:
     void layoutGeneralTab();
     void layoutUpdatesTab();
+    void layoutAiTab();
+    void refreshAiStatusAndModels();
+    void emitAiSettings();
     void rebuildDiagnosticsText(const AudioTelemetrySnapshot& telemetry);
     void refreshTokenStatusLabel();
     void refreshRollbackList();
@@ -69,6 +77,8 @@ private:
     juce::TabbedComponent subTabs { juce::TabbedButtonBar::TabsAtTop };
     juce::Component generalTab;
     juce::Component updatesTab;
+    juce::Component aiTab;
+    ai::LocalModelManager localModelManager;
 
     // Sub-tab 1: General y Diagnóstico
     juce::Label inputSectionLabel;
@@ -127,6 +137,23 @@ private:
     juce::Label verificationStatusLabel;
     juce::Label errorStatusLabel;
     juce::TextEditor releaseNotesBox;
+
+    // Sub-tab 3: IA Local (00_LOCAL_FIRST.md — almacenamiento portable, GPU/CPU, modelos locales)
+    juce::Label aiSectionLabel;
+    juce::Label aiStorageLabel;
+    juce::TextEditor aiStorageEditor;
+    juce::TextButton aiBrowseStorageButton;
+    juce::TextButton aiResetStorageButton;
+    juce::Label aiStorageHealthLabel;
+    juce::Label aiDeviceLabel;
+    juce::ComboBox aiDeviceBox;
+    juce::Label aiThreadsLabel;
+    juce::ComboBox aiThreadsBox;
+    juce::TextButton aiProbeButton;
+    juce::TextButton aiImportModelButton;
+    juce::TextButton aiClearCacheButton;
+    juce::ComboBox aiModelSelectBox;
+    juce::TextEditor aiDiagnosticsBox;
 
     // Async update worker state
     std::atomic<bool> workerBusy { false };

@@ -33,6 +33,12 @@ struct AppSettingsData
     int windowY = -1;
     bool inspectorVisible = true;
     bool sidebarCollapsed = false;
+
+    // Local-First AI portable settings (00_LOCAL_FIRST.md — backward-compatible schema v2)
+    juce::String customAiStorageDir;
+    int aiDevicePreference = 0; // 0 = Auto (GPU/CPU), 1 = GPU only, 2 = CPU only
+    int aiMaxCpuThreads = 4;
+    int aiCacheQuotaMb = 4096;
 };
 
 // Versioned atomic user settings stored in %LOCALAPPDATA%\OmniTube5\config\settings.json

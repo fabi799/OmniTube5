@@ -151,6 +151,18 @@ Registro de decisiones arquitectónicas (ADR). Estado actual: **ADR-0001 ACCEPTE
   - **Modelo temporal y persistencia**: `SceneCue` direccionado por `(barOccurrence, barIndex, barPosition)` para distinguir repeticiones/endings/saltos; `derivedTimeMs` recalculado desde `SyncMap` (nunca única fuente de verdad); estrictamente **opt-in** por canción (`automationEnabled = false`, `autoLoadInitialSceneOnOpen = false`); persistencia JSON atómica independiente en `%LOCALAPPDATA%\OmniTube5\omnitabs\automation\<songId>.automation.json` (`schemaVersion = 1`) sin romper `SongLibrary` v2 ni modificar partituras originales.
   - **Protecciones operativas**: políticas configurables de Seek (por defecto restaura como máximo el último cue previo sin disparar en cascada los intermedios saltados), rearme limpio en seek atrás / bucle A-B / cambio de velocidad, `OverrideMode` manual (`untilNextCue` / `lockedUntilReenabled`), circuito de protección tras `2` fallos consecutivos y aviso explícito de límites de precisión por backend (`Audio Local` vs `Synth alphaTab` vs `YouTube IFrame`).
 
+## ADR-0009 — Infraestructura compartida de IA local (`LocalComputeService` + `LocalModelManager`, `NX-00`)
+
+- **Estado**: **ACCEPTED** (2026-12-14, en rama `develop`).
+- **Tareas**: `NX-00` (`docs/specs/next/00_LOCAL_FIRST.md`, `NEXT_PHASE_V0.7.0_SPEC.md` §6).
+- **Hardware local verificado**: `NVIDIA GeForce RTX 5070` (`12,227 MiB` VRAM, driver `621.47`, CUDA UMD `13.5`, Compute Capability `12.0` / Blackwell `sm_120`), `E:\` con `431.3 GB` libres y `uv 0.13.15` disponible sin necesidad de modificar Python/CUDA globales de Windows.
+- **Decisión**:
+  - **100 % local-first y opt-in**: cero APIs de IA externas, cero subida de audio/DI/datos, y cero descargas automáticas multi-GB sin consentimiento explícito (`scripts/setup-local-ai.ps1` exige `-AcceptDownload` y muestra tamaños y licencias antes de instalar).
+  - **Aislamiento total del hilo RT (`src/ai/LocalComputeService.{h,cpp}`)**: proceso auxiliar separado sin puertos de red ni shell (`CreateProcessW` con argumentos escapados + pipes anónimos Win32 `stdin`/`stdout` en JSONL `protocolVersion = 1` con cota `1 MB`), adjuntado a un **Windows Job Object (`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`)** para garantizar cero procesos huérfanos en cancelación, timeout o cierre.
+  - **Cola acotada, staging atómico y prioridad al audio**: máximo `1` trabajo pesado simultáneo, staging en `.tmp_<jobId>` movido atómicamente solo tras validación de artefactos, y callback `isAudioBusyCallback` que pospone trabajos pesados durante grabación/audio crítico.
+  - **Portabilidad y gestor de modelos (`src/ai/LocalModelManager.{h,cpp}`)**: raíz configurable en `AppSettings` (`customAiStorageDir`, sin letras de unidad hardcodeadas), rutas relativas en `models_manifest.json`, verificación de espacio libre/permisos (`GetDiskFreeSpaceExW` + sonda de escritura), importación estrictamente solo lectura con `.part` + verificación SHA-256 y claves de caché deterministas por contenido.
+  - **Runtime Blackwell `sm_120` y fallback CPU**: `scripts/setup-local-ai.ps1` prepara un venv aislado Python `3.12` vía `uv` con PyTorch CUDA `cu128` (`BSD-3-Clause`, `https://download.pytorch.org/whl/cu128`, ~2.5 GB) o variante `-CpuOnly` (~250 MB); `scripts/ai_worker.py` fuerza modo offline (`HF_HUB_OFFLINE=1`, `TORCH_HUB_OFFLINE=1`), acota hilos CPU y libera VRAM (`torch.cuda.empty_cache()` + `gc.collect()`) al concluir cada trabajo.
+
 
 
 
