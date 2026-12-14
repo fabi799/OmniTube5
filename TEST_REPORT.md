@@ -236,3 +236,15 @@ Registro real de comprobaciones, compilaciones y pruebas ejecutadas. Ningún res
 - **Sonda local VST3 real (`.\build\Release\OmniTube5Vst3Probe.exe`)**: **PASS** contra `AmpliTube 5` v5.11.0 (`deltaRMS = 0.00 dB`).
 - **Validación en seco de scripts IA**: `scripts/ai_worker.py` (`probeHardware` JSONL v1 PASS sin descargas) y `scripts/setup-local-ai.ps1 -AiRootDir "E:\OmniTube5_AI"` sin `-AcceptDownload` (modo solo lectura verificado, `0` descargas).
 - **Pendiente de consentimiento del usuario**: ejecutar `scripts/setup-local-ai.ps1 -AiRootDir "E:\OmniTube5_AI" -AcceptDownload` (~2.6 GB PyTorch `cu128` aislado) para completar la verificación real de tensor en RTX 5070 `sm_120` y avanzar a `NX-03` (separación local de stems).
+
+## Registro de pruebas — Verificación GPU Blackwell `NX-00` y Separación de Stems `NX-03` (`2026-12-14`, rama `develop`)
+
+- **Instalación aislada autorizada (`E:\OmniTube5_AI\venv`)**: **PASS** (`2m26s`, `Python 3.12.16`, `torch 2.11.0+cu128`, `torchaudio 2.11.0+cu128`, `demucs 4.1.0`, `soundfile 0.14.0`, `numpy 2.5.5`, cero cambios globales en Windows).
+- **Verificación real de tensor GPU/CPU (`ai_worker.py` `probeHardware`)**: **PASS** — `NVIDIA GeForce RTX 5070` (`CC 12.0`, `sm_120` en `archList`), `gpuTensorTestPassed = true`, `cpuTensorTestPassed = true`.
+- **PoC real `htdemucs_6s` sobre fixture multitrack sintético propio (`12.0 s` @ `44.1 kHz`, `529,200` frames)**:
+  - **GPU RTX 5070 offline (`HF_HUB_OFFLINE=1`, `TORCH_HUB_OFFLINE=1`)**: **PASS** (`7.12 s`, `RTF = 0.593`, `peakVramMb = 734.78 MB`, `recompositionErrorDb = -17.13 dB`, `0` frames de deriva en los 6 stems WAV 24-bit).
+  - **CPU offline (4 hilos)**: **PASS** (`5.32 s`, `RTF = 0.4431`, `peakVramMb = 0.0 MB`, `recompositionErrorDb = -17.96 dB`, `0` frames de deriva).
+- **Compilación Release ASIO incremental (`scripts/build.ps1 -Config Release -EnableAsio -JuceDir .\references\JUCE`)**: **PASS** (`0` errores, `15 s`).
+- **Pruebas automatizadas (`scripts/test.ps1 -Config Release`)**: **81/81 suites PASS (`3.80 s`, `0` fallos)**, incluyendo `StemSetAndPlayerTests` (`36` aserciones PASS: validación SR/frames/finitos, recomposición `<-60 dB`, rechazo de longitud inconsistente, `muteGuitar`/`soloDrums`/`restoreAllStems`, loop A-B + varispeed `1.5x` y aislamiento estricto post-VST3 con `0.0` fuga al DI ring buffer).
+- **Sonda local VST3 real (`.\build\Release\OmniTube5Vst3Probe.exe`)**: **PASS** contra `AmpliTube 5` v5.11.0 (`deltaRMS = 0.00 dB`).
+- **Pendiente de verificación física**: audición humana de separación `htdemucs_6s` sobre canciones reales autorizadas con guitarra física y pruebas hardware con UMC204HD.

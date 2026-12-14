@@ -1,7 +1,10 @@
 #pragma once
 
+#include "ai/LocalComputeService.h"
+#include "ai/StemSetManager.h"
 #include "audio/AudioEngine.h"
 #include "core/AppPaths.h"
+#include "core/AppSettings.h"
 #include "omnitabs/BulkLibraryImporter.h"
 #include "omnitabs/LocalAudioAligner.h"
 #include "omnitabs/SceneAutomation.h"
@@ -100,6 +103,10 @@ private:
     void applyYouTubeUrlOrId();
     void runAssistedLocalAlignment();
     void cancelAlignmentIfRunning();
+    void runLocalStemSeparation();
+    void cancelStemSeparationIfRunning();
+    void setUseStemsPlayback(bool useStems);
+    void refreshStemUi();
 
     void setRightPanelTab(RightPanelTab tab);
     void rebuildMixerRows();
@@ -133,6 +140,10 @@ private:
     omnitabs::TransportCoordinator transport;
     omnitabs::SceneAutomationDocument sceneAutomationDoc;
     omnitabs::SceneAutomationEngine sceneAutomationEngine;
+    ai::StemSetManager stemSetManager;
+    ai::LocalComputeService stemComputeService;
+    std::optional<ai::StemSetRecord> activeStemSet;
+    bool useStemsPlayback = false;
     int selectedCueIndex = -1;
 
     std::vector<omnitabs::SongLibraryEntry> filteredEntries;
@@ -176,6 +187,10 @@ private:
     std::atomic<bool> bulkCancelFlag { false };
     std::atomic<bool> bulkRunning { false };
     std::unique_ptr<std::thread> bulkThread;
+
+    std::atomic<bool> stemCancelFlag { false };
+    std::atomic<bool> stemRunning { false };
+    std::unique_ptr<std::thread> stemThread;
 
     std::atomic<bool> songsterrCancelFlag { false };
     std::atomic<bool> songsterrRunning { false };
@@ -234,6 +249,13 @@ private:
     juce::TextButton mixMuteAllBtn;
     juce::TextButton mixRestoreBtn;
     juce::TextButton playThisTrackBtn;
+    juce::ToggleButton useStemsToggle;
+    juce::TextButton stemNoGuitarBtn;
+    juce::TextButton stemSoloGuitarBtn;
+    juce::TextButton stemNoVocalsBtn;
+    juce::TextButton stemSoloDrumsBtn;
+    juce::TextButton stemRestoreBtn;
+    juce::Label stemNoticeLabel;
     juce::Viewport mixerViewport;
     juce::Component mixerListContainer;
     std::vector<std::unique_ptr<TrackMixerRow>> mixerRows;
@@ -250,6 +272,7 @@ private:
     juce::ComboBox clockModeBox;
     juce::TextButton loadLocalAudioButton;
     juce::TextButton alignAudioButton;
+    juce::TextButton separateStemsButton;
     juce::TextEditor youtubeUrlBox;
     juce::TextButton loadYouTubeButton;
 

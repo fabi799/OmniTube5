@@ -443,7 +443,8 @@ OmniTabsComponent::OmniTabsComponent(const AppPaths& paths,
       audioEngine(engine),
       sceneManager(scenes),
       library(paths),
-      soundFontManager(paths, locateOmniTabsAssetsDir())
+      soundFontManager(paths, locateOmniTabsAssetsDir()),
+      stemSetManager(paths)
 {
     library.load();
 
@@ -779,6 +780,57 @@ OmniTabsComponent::OmniTabsComponent(const AppPaths& paths,
     };
     addAndMakeVisible(playThisTrackBtn);
 
+    useStemsToggle.setButtonText("Usar Stems IA (A/B)");
+    useStemsToggle.setToggleState(false, juce::dontSendNotification);
+    useStemsToggle.onClick = [this] { setUseStemsPlayback(useStemsToggle.getToggleState()); };
+    addAndMakeVisible(useStemsToggle);
+
+    stemNoGuitarBtn.setButtonText("Quitar Guit.");
+    stemNoGuitarBtn.setTooltip(juce::String::fromUTF8("Silencia el stem de guitarra estimado por IA para tocar encima con AmpliTube"));
+    stemNoGuitarBtn.onClick = [this]
+    {
+        if (audioEngine.getStemPlayer().muteGuitar())
+            updateStatus(juce::String::fromUTF8("Stems IA: guitarra silenciada (acompañamiento activo; tu guitarra sigue por AmpliTube)."));
+    };
+    addAndMakeVisible(stemNoGuitarBtn);
+
+    stemSoloGuitarBtn.setButtonText("Solo Guit.");
+    stemSoloGuitarBtn.onClick = [this]
+    {
+        if (audioEngine.getStemPlayer().soloGuitar())
+            updateStatus(juce::String::fromUTF8("Stems IA: solo pista de guitarra estimada."));
+    };
+    addAndMakeVisible(stemSoloGuitarBtn);
+
+    stemNoVocalsBtn.setButtonText("Quitar Voz");
+    stemNoVocalsBtn.onClick = [this]
+    {
+        if (audioEngine.getStemPlayer().muteVocals())
+            updateStatus(juce::String::fromUTF8("Stems IA: voz silenciada."));
+    };
+    addAndMakeVisible(stemNoVocalsBtn);
+
+    stemSoloDrumsBtn.setButtonText(juce::String::fromUTF8("Solo Bat."));
+    stemSoloDrumsBtn.onClick = [this]
+    {
+        if (audioEngine.getStemPlayer().soloDrums())
+            updateStatus(juce::String::fromUTF8("Stems IA: solo batería estimada."));
+    };
+    addAndMakeVisible(stemSoloDrumsBtn);
+
+    stemRestoreBtn.setButtonText("Restaurar IA");
+    stemRestoreBtn.onClick = [this]
+    {
+        audioEngine.getStemPlayer().restoreAllStems();
+        updateStatus(juce::String::fromUTF8("Stems IA: mezcla completa restaurada."));
+    };
+    addAndMakeVisible(stemRestoreBtn);
+
+    stemNoticeLabel.setFont(ds::uiFont(10.0f));
+    stemNoticeLabel.setColour(juce::Label::textColourId, ds::color::kTextMuted);
+    stemNoticeLabel.setText(juce::String::fromUTF8("Stems IA: sin separar aún (separa un audio local en pestaña Sync)."), juce::dontSendNotification);
+    addAndMakeVisible(stemNoticeLabel);
+
     mixerViewport.setViewedComponent(&mixerListContainer, false);
     mixerViewport.setScrollBarsShown(true, false);
     addAndMakeVisible(mixerViewport);
@@ -866,6 +918,17 @@ OmniTabsComponent::OmniTabsComponent(const AppPaths& paths,
     alignAudioButton.setTooltip(juce::String::fromUTF8("Propone SyncPoints heurísticos fuera del hilo RT para revisión manual."));
     alignAudioButton.onClick = [this] { runAssistedLocalAlignment(); };
     addAndMakeVisible(alignAudioButton);
+
+    separateStemsButton.setButtonText("Separar Stems (IA)");
+    separateStemsButton.setTooltip(juce::String::fromUTF8("Separa el audio local autorizado en 6 pistas (voz, batería, bajo, guitarra, piano, otros) con IA 100 % local."));
+    separateStemsButton.onClick = [this]
+    {
+        if (stemRunning.load(std::memory_order_acquire))
+            cancelStemSeparationIfRunning();
+        else
+            runLocalStemSeparation();
+    };
+    addAndMakeVisible(separateStemsButton);
 
     youtubeUrlBox.setTextToShowWhenEmpty("URL o ID de YouTube (11 chars)...", ds::color::kTextMuted);
     addAndMakeVisible(youtubeUrlBox);
@@ -1261,8 +1324,12 @@ OmniTabsComponent::~OmniTabsComponent()
     cancelSongsterrIfRunning();
     cancelAlignmentIfRunning();
     cancelBulkImportIfRunning();
+    cancelStemSeparationIfRunning();
     if (transport.getSnapshot().mode == omnitabs::SyncClockMode::localAudioNative)
+    {
         audioEngine.getBackingTrackPlayer().setPlaying(false);
+        audioEngine.getStemPlayer().setPlaying(false);
+    }
     webView.reset();
 }
 
@@ -1556,6 +1623,7 @@ void OmniTabsComponent::handleWebEvent(const juce::var& payload)
             const double targetMs = transport.computeSeekMediaMsForBar(
                 static_cast<double>(lastClickedBarIndex) + lastClickedBarPosition, activeSyncMap);
             audioEngine.getBackingTrackPlayer().seekSeconds(targetMs / 1000.0);
+            audioEngine.getStemPlayer().seekSeconds(targetMs / 1000.0);
         }
         else if (mode == omnitabs::SyncClockMode::youtubeIframe)
         {
@@ -1637,28 +1705,43 @@ void OmniTabsComponent::timerCallback()
     const auto snap = transport.getSnapshot();
     if (snap.mode == omnitabs::SyncClockMode::localAudioNative)
     {
+        const bool usingStems = useStemsPlayback && audioEngine.getStemPlayer().isLoaded();
         const auto bt = audioEngine.getBackingTrackPlayer().getTelemetry();
-        if (bt.loaded)
+        const auto st = audioEngine.getStemPlayerTelemetry();
+        const bool activeLoaded = usingStems ? st.loaded : bt.loaded;
+        const bool activePlaying = usingStems ? st.playing : bt.playing;
+        const double posMs = (usingStems ? st.positionSeconds : bt.positionSeconds) * 1000.0;
+
+        if (activeLoaded)
         {
-            const double posMs = bt.positionSeconds * 1000.0;
             lastWebMediaTimeMs = posMs;
             double seekBack = -1.0;
             if (transport.onClockTimeUpdate(snap.sessionGeneration, posMs, activeSyncMap, seekBack))
             {
                 if (seekBack >= 0.0)
                 {
-                    audioEngine.getBackingTrackPlayer().seekSeconds(seekBack / 1000.0);
-                    const double newSpd = transport.getSnapshot().playbackSpeed;
-                    audioEngine.getBackingTrackPlayer().setPlaybackSpeed(newSpd);
-                    speedSlider.setValue(newSpd, juce::dontSendNotification);
+                    if (usingStems)
+                    {
+                        audioEngine.getStemPlayer().seekSeconds(seekBack / 1000.0);
+                        const double newSpd = transport.getSnapshot().playbackSpeed;
+                        audioEngine.getStemPlayer().setPlaybackSpeed(newSpd);
+                        speedSlider.setValue(newSpd, juce::dontSendNotification);
+                    }
+                    else
+                    {
+                        audioEngine.getBackingTrackPlayer().seekSeconds(seekBack / 1000.0);
+                        const double newSpd = transport.getSnapshot().playbackSpeed;
+                        audioEngine.getBackingTrackPlayer().setPlaybackSpeed(newSpd);
+                        speedSlider.setValue(newSpd, juce::dontSendNotification);
+                    }
                 }
                 evalJs("window.OmniTabsBridge && window.OmniTabsBridge.updateExternalPositionMs(" + juce::String(posMs, 1) + ");");
                 const auto updated = transport.getSnapshot();
                 timeReadoutLabel.setText(formatTimeMs(updated.mediaTimeMs) + " | Compas " + juce::String(updated.currentBarIndex + 1),
                                          juce::dontSendNotification);
-                evaluateSceneAutomation(updated.sessionGeneration, updated.mediaTimeMs, bt.playing, updated.playbackSpeed);
+                evaluateSceneAutomation(updated.sessionGeneration, updated.mediaTimeMs, activePlaying, updated.playbackSpeed);
             }
-            playPauseButton.setButtonText(bt.playing ? "Pausa" : "Play");
+            playPauseButton.setButtonText(activePlaying ? "Pausa" : "Play");
         }
     }
 }
@@ -2053,6 +2136,19 @@ void OmniTabsComponent::loadSongEntry(const omnitabs::SongLibraryEntry& entry)
     {
         onLoadSceneRequested(entry.linkedSceneId);
     }
+
+    // Load cached StemSet for this song if present (read-only validation)
+    activeStemSet.reset();
+    useStemsPlayback = false;
+    audioEngine.unloadStemSet();
+    ai::StemSetRecord loadedStems;
+    if (stemSetManager.loadForSong(entry.id, loadedStems))
+    {
+        juce::String stemErr;
+        if (ai::StemSetManager::validateStemSetFiles(loadedStems, stemErr) && audioEngine.loadStemSet(loadedStems, stemErr))
+            activeStemSet = std::move(loadedStems);
+    }
+    refreshStemUi();
 
     if (entry.linkedYouTubeVideoId.isNotEmpty())
         youtubeUrlBox.setText(entry.linkedYouTubeVideoId, juce::dontSendNotification);
@@ -2546,12 +2642,27 @@ void OmniTabsComponent::togglePlayPause()
     }
     else if (snap.mode == omnitabs::SyncClockMode::localAudioNative)
     {
-        const bool nextPlay = !audioEngine.getBackingTrackPlayer().getTelemetry().playing;
-        audioEngine.getBackingTrackPlayer().setPlaying(nextPlay);
-        transport.setState(nextPlay ? omnitabs::TransportState::playing : omnitabs::TransportState::paused);
-        playPauseButton.setButtonText(nextPlay ? "Pausa" : "Play");
-        if (nextPlay) startTimerHz(20);
-        else stopTimer();
+        const bool usingStems = useStemsPlayback && audioEngine.getStemPlayer().isLoaded();
+        if (usingStems)
+        {
+            audioEngine.getBackingTrackPlayer().setPlaying(false);
+            const bool nextPlay = !audioEngine.getStemPlayerTelemetry().playing;
+            audioEngine.getStemPlayer().setPlaying(nextPlay);
+            transport.setState(nextPlay ? omnitabs::TransportState::playing : omnitabs::TransportState::paused);
+            playPauseButton.setButtonText(nextPlay ? "Pausa" : "Play");
+            if (nextPlay) startTimerHz(20);
+            else stopTimer();
+        }
+        else
+        {
+            audioEngine.getStemPlayer().setPlaying(false);
+            const bool nextPlay = !audioEngine.getBackingTrackPlayer().getTelemetry().playing;
+            audioEngine.getBackingTrackPlayer().setPlaying(nextPlay);
+            transport.setState(nextPlay ? omnitabs::TransportState::playing : omnitabs::TransportState::paused);
+            playPauseButton.setButtonText(nextPlay ? "Pausa" : "Play");
+            if (nextPlay) startTimerHz(20);
+            else stopTimer();
+        }
     }
 }
 
@@ -2560,10 +2671,252 @@ void OmniTabsComponent::stopPlayback()
     stopTimer();
     audioEngine.getBackingTrackPlayer().setPlaying(false);
     audioEngine.getBackingTrackPlayer().seekSeconds(0.0);
+    audioEngine.getStemPlayer().setPlaying(false);
+    audioEngine.getStemPlayer().seekSeconds(0.0);
     evalJs("window.OmniTabsBridge && window.OmniTabsBridge.stop();");
     transport.setState(omnitabs::TransportState::stopped);
     playPauseButton.setButtonText("Play");
     rearmSceneAutomation();
+}
+
+void OmniTabsComponent::cancelStemSeparationIfRunning()
+{
+    stemCancelFlag.store(true, std::memory_order_release);
+    if (stemThread != nullptr && stemThread->joinable())
+        stemThread->join();
+    stemThread.reset();
+    stemRunning.store(false, std::memory_order_release);
+    separateStemsButton.setButtonText("Separar Stems (IA)");
+}
+
+void OmniTabsComponent::setUseStemsPlayback(bool useStems)
+{
+    if (useStems && !audioEngine.getStemPlayer().isLoaded())
+    {
+        useStemsToggle.setToggleState(false, juce::dontSendNotification);
+        updateStatus(juce::String::fromUTF8("No hay stems IA cargados para esta canción."));
+        return;
+    }
+
+    const bool wasPlaying = useStemsPlayback
+                                ? audioEngine.getStemPlayerTelemetry().playing
+                                : audioEngine.getBackingTrackPlayer().getTelemetry().playing;
+    const double curSec = useStemsPlayback
+                              ? audioEngine.getStemPlayerTelemetry().positionSeconds
+                              : audioEngine.getBackingTrackPlayer().getTelemetry().positionSeconds;
+
+    audioEngine.getBackingTrackPlayer().setPlaying(false);
+    audioEngine.getStemPlayer().setPlaying(false);
+    useStemsPlayback = useStems;
+    useStemsToggle.setToggleState(useStems, juce::dontSendNotification);
+
+    const double spd = transport.getSnapshot().playbackSpeed;
+    if (useStems)
+    {
+        audioEngine.getStemPlayer().setPlaybackSpeed(spd);
+        audioEngine.getStemPlayer().seekSeconds(curSec);
+        audioEngine.getStemPlayer().setPlaying(wasPlaying);
+        updateStatus(juce::String::fromUTF8("Modo A/B: Stems IA activos (estimados por IA; tu guitarra sigue por AmpliTube)."));
+    }
+    else
+    {
+        audioEngine.getBackingTrackPlayer().setPlaybackSpeed(spd);
+        audioEngine.getBackingTrackPlayer().seekSeconds(curSec);
+        audioEngine.getBackingTrackPlayer().setPlaying(wasPlaying);
+        updateStatus(juce::String::fromUTF8("Modo A/B: Audio Local original activo."));
+    }
+}
+
+void OmniTabsComponent::refreshStemUi()
+{
+    const bool hasStems = activeStemSet.has_value() && audioEngine.getStemPlayer().isLoaded();
+    useStemsToggle.setEnabled(hasStems);
+    useStemsToggle.setToggleState(hasStems && useStemsPlayback, juce::dontSendNotification);
+    stemNoGuitarBtn.setEnabled(hasStems);
+    stemSoloGuitarBtn.setEnabled(hasStems);
+    stemNoVocalsBtn.setEnabled(hasStems);
+    stemSoloDrumsBtn.setEnabled(hasStems);
+    stemRestoreBtn.setEnabled(hasStems);
+
+    if (hasStems)
+    {
+        stemNoticeLabel.setText(
+            juce::String::fromUTF8("Stems IA (") + activeStemSet->modelId + ", "
+            + juce::String(activeStemSet->stems.size()) + juce::String::fromUTF8(" pistas, estimado por IA — puede presentar sangrado; no separa lead/rítmica)."),
+            juce::dontSendNotification);
+    }
+    else
+    {
+        stemNoticeLabel.setText(
+            juce::String::fromUTF8("Stems IA: sin separar aún (carga un audio local y pulsa 'Separar Stems (IA)' en pestaña Sync)."),
+            juce::dontSendNotification);
+    }
+}
+
+void OmniTabsComponent::runLocalStemSeparation()
+{
+    if (transport.getSnapshot().mode == omnitabs::SyncClockMode::youtubeIframe)
+    {
+        updateStatus(juce::String::fromUTF8("YouTube no permite separar audio: carga un archivo de audio local autorizado en modo Audio Local."));
+        return;
+    }
+
+    const auto localAudio = audioEngine.getBackingTrackPlayer().getLoadedFile();
+    if (!localAudio.existsAsFile())
+    {
+        updateStatus(juce::String::fromUTF8("Carga primero un archivo de audio local autorizado (WAV/FLAC/MP3/OGG) para separar stems."));
+        return;
+    }
+
+    AppSettings appSettings(appPaths);
+    const auto sd = appSettings.load();
+    const juce::File aiRoot = sd.customAiStorageDir.isNotEmpty()
+                                  ? juce::File(sd.customAiStorageDir)
+                                  : appPaths.getDefaultAiRootDir();
+    stemSetManager.setCustomAiRootDir(aiRoot);
+
+    const auto pyExe = aiRoot.getChildFile("venv").getChildFile("Scripts").getChildFile("python.exe");
+    const auto workerPy = juce::File::getSpecialLocation(juce::File::currentExecutableFile)
+                              .getParentDirectory().getChildFile("ai_worker").getChildFile("ai_worker.py");
+    if (!pyExe.existsAsFile() || !workerPy.existsAsFile())
+    {
+        updateStatus(juce::String::fromUTF8("Entorno IA local no instalado en ") + aiRoot.getFullPathName()
+                     + juce::String::fromUTF8(". Configura la ruta en Ajustes -> IA Local o ejecuta scripts/setup-local-ai.ps1 -AcceptDownload."));
+        return;
+    }
+
+    cancelStemSeparationIfRunning();
+    stemCancelFlag.store(false, std::memory_order_release);
+    stemRunning.store(true, std::memory_order_release);
+    separateStemsButton.setButtonText("Cancelar IA");
+    updateStatus(juce::String::fromUTF8("Iniciando separación local de stems (htdemucs_6s, 100 % offline)..."));
+
+    const juce::String songId = currentSong.has_value() ? currentSong->id : "ad_hoc_audio";
+    const auto devPref = (sd.aiDevicePreference == 1) ? ai::ComputeDevicePreference::gpuOnly
+                       : (sd.aiDevicePreference == 2) ? ai::ComputeDevicePreference::cpuOnly
+                                                      : ai::ComputeDevicePreference::autoBest;
+    const int maxThreads = sd.aiMaxCpuThreads;
+    juce::Component::SafePointer<OmniTabsComponent> safeThis(this);
+
+    stemThread = std::make_unique<std::thread>(
+        [safeThis, this, localAudio, aiRoot, pyExe, workerPy, songId, devPref, maxThreads]()
+    {
+        juce::String shaErr;
+        const auto mediaSha = ai::LocalModelManager::computeFileSha256Hex(localAudio, shaErr);
+        const auto cacheKey = ai::LocalModelManager::computeCacheKey(mediaSha, "htdemucs_6s", "v4", "{}", "1");
+
+        ai::StemSetRecord cachedRec;
+        juce::String valErr;
+        if (stemSetManager.loadFromCache(cacheKey, cachedRec)
+            && ai::StemSetManager::validateStemSetFiles(cachedRec, valErr))
+        {
+            cachedRec.songId = songId;
+            (void) stemSetManager.saveToCacheAndSong(cachedRec);
+            juce::MessageManager::callAsync([safeThis, cachedRec]() mutable
+            {
+                if (safeThis == nullptr) return;
+                safeThis->stemRunning.store(false, std::memory_order_release);
+                safeThis->separateStemsButton.setButtonText("Separar Stems (IA)");
+                juce::String loadErr;
+                if (safeThis->audioEngine.loadStemSet(cachedRec, loadErr))
+                {
+                    safeThis->activeStemSet = std::move(cachedRec);
+                    safeThis->refreshStemUi();
+                    safeThis->updateStatus(juce::String::fromUTF8("Stems cargados desde caché local (0 s). Activa 'Usar Stems IA' en Mezclador."));
+                }
+            });
+            return;
+        }
+
+        stemComputeService.setWorkerCommand(pyExe, { workerPy.getFullPathName() });
+        stemComputeService.setAudioBusyCallback([this]() { return audioEngine.getRecorderTelemetry().recording; });
+
+        ai::ComputeJobRequest req;
+        req.jobId = "stems_" + cacheKey.substring(0, 12);
+        req.type = ai::ComputeJobType::stemSeparation;
+        req.inputFile = localAudio;
+        req.outputDir = stemSetManager.getStemCacheDir(cacheKey);
+        req.modelId = "htdemucs_6s";
+        req.devicePreference = devPref;
+        req.maxCpuThreads = maxThreads;
+        req.timeoutMs = 600000;
+        req.requiredFreeBytes = 256LL * 1024LL * 1024LL;
+        auto opts = std::make_unique<juce::DynamicObject>();
+        opts->setProperty("aiRootDir", aiRoot.getFullPathName());
+        opts->setProperty("allowInitialModelDownload", false);
+        req.options = juce::var(opts.release());
+
+        const auto res = stemComputeService.runJob(req, &stemCancelFlag, [safeThis](const ai::ComputeJobEvent& ev)
+        {
+            if (ev.stageMessage.isNotEmpty())
+            {
+                const auto msg = ev.stageMessage;
+                juce::MessageManager::callAsync([safeThis, msg]()
+                {
+                    if (safeThis != nullptr)
+                        safeThis->updateStatus("IA Stems: " + msg);
+                });
+            }
+        });
+
+        ai::StemSetRecord newRec;
+        juce::String finalErr = res.errorMessage;
+        bool ok = res.ok;
+        if (ok)
+        {
+            newRec.stemSetId = req.jobId;
+            newRec.songId = songId;
+            newRec.sourceAudioPath = localAudio.getFullPathName();
+            newRec.sourceAudioSha256 = mediaSha;
+            newRec.cacheKey = cacheKey;
+            newRec.modelId = "htdemucs_6s";
+            newRec.modelRevision = res.modelRevision;
+            newRec.deviceUsed = res.deviceUsed;
+            newRec.elapsedMs = res.elapsedMs;
+            newRec.peakVramMb = res.peakVramMb;
+            if (auto* mObj = res.metrics.getDynamicObject())
+                newRec.rtf = static_cast<double>(mObj->getProperty("rtf"));
+
+            for (const auto& artPath : res.artifacts)
+            {
+                const juce::File f(artPath);
+                ai::StemTrackInfo st;
+                st.name = f.getFileNameWithoutExtension().toLowerCase();
+                st.displayName = ai::StemSetManager::stemDisplayLabel(st.name);
+                st.filePath = f.getFullPathName();
+                newRec.stems.push_back(std::move(st));
+            }
+            ok = ai::StemSetManager::validateStemSetFiles(newRec, finalErr);
+            if (ok)
+                (void) stemSetManager.saveToCacheAndSong(newRec);
+        }
+
+        juce::MessageManager::callAsync([safeThis, ok, newRec, finalErr]() mutable
+        {
+            if (safeThis == nullptr) return;
+            safeThis->stemRunning.store(false, std::memory_order_release);
+            safeThis->separateStemsButton.setButtonText("Separar Stems (IA)");
+            if (!ok)
+            {
+                safeThis->updateStatus("IA Stems: " + finalErr);
+                return;
+            }
+            juce::String loadErr;
+            if (safeThis->audioEngine.loadStemSet(newRec, loadErr))
+            {
+                safeThis->activeStemSet = std::move(newRec);
+                safeThis->refreshStemUi();
+                safeThis->updateStatus(juce::String::fromUTF8("Stems separados en ")
+                                       + safeThis->activeStemSet->deviceUsed + " ("
+                                       + juce::String(safeThis->activeStemSet->elapsedMs / 1000.0, 1)
+                                       + " s). Activa 'Usar Stems IA' en Mezclador.");
+            }
+            else
+            {
+                safeThis->updateStatus("Error cargando stems: " + loadErr);
+            }
+        });
+    });
 }
 
 void OmniTabsComponent::applyLoopToEngine()
@@ -2910,7 +3263,9 @@ void OmniTabsComponent::resized()
     for (auto* c : std::initializer_list<juce::Component*>{
              &mixerModeBanner, &masterSynthVolLabel, &masterSynthVolSlider,
              &externalVolLabel, &externalVolSlider, &mixNoLeadBtn, &mixSoloAccompBtn,
-             &mixMuteAllBtn, &mixRestoreBtn, &playThisTrackBtn, &mixerViewport })
+             &mixMuteAllBtn, &mixRestoreBtn, &playThisTrackBtn,
+             &useStemsToggle, &stemNoGuitarBtn, &stemSoloGuitarBtn, &stemNoVocalsBtn,
+             &stemSoloDrumsBtn, &stemRestoreBtn, &stemNoticeLabel, &mixerViewport })
         c->setVisible(showMixer);
 
     for (auto* c : std::initializer_list<juce::Component*>{
@@ -2919,7 +3274,7 @@ void OmniTabsComponent::resized()
 
     for (auto* c : std::initializer_list<juce::Component*>{
              &sourceHeaderLabel, &clockModeBox, &loadLocalAudioButton, &alignAudioButton,
-             &youtubeUrlBox, &loadYouTubeButton, &syncHeaderLabel, &addSyncPointButton,
+             &separateStemsButton, &youtubeUrlBox, &loadYouTubeButton, &syncHeaderLabel, &addSyncPointButton,
              &undoSyncButton, &redoSyncButton, &saveSyncButton, &leadInLabel, &leadInSlider,
              &syncPointsPreview, &rigAssocHeaderLabel, &linkedSceneBox, &loadLinkedSceneButton })
         c->setVisible(showSync);
@@ -2971,7 +3326,23 @@ void OmniTabsComponent::resized()
             rightBar.removeFromTop(4);
 
             playThisTrackBtn.setBounds(rightBar.removeFromTop(24));
-            rightBar.removeFromTop(8);
+            rightBar.removeFromTop(6);
+
+            useStemsToggle.setBounds(rightBar.removeFromTop(22));
+            rightBar.removeFromTop(3);
+            auto stRow1 = rightBar.removeFromTop(22);
+            const int stW = (stRow1.getWidth() - 6) / 3;
+            stemNoGuitarBtn.setBounds(stRow1.removeFromLeft(stW)); stRow1.removeFromLeft(3);
+            stemSoloGuitarBtn.setBounds(stRow1.removeFromLeft(stW)); stRow1.removeFromLeft(3);
+            stemNoVocalsBtn.setBounds(stRow1);
+            rightBar.removeFromTop(3);
+            auto stRow2 = rightBar.removeFromTop(22);
+            stemSoloDrumsBtn.setBounds(stRow2.removeFromLeft(stRow2.getWidth() / 2 - 2));
+            stRow2.removeFromLeft(4);
+            stemRestoreBtn.setBounds(stRow2);
+            rightBar.removeFromTop(3);
+            stemNoticeLabel.setBounds(rightBar.removeFromTop(28));
+            rightBar.removeFromTop(6);
 
             mixerViewport.setBounds(rightBar);
             rebuildMixerRows();
@@ -2999,6 +3370,8 @@ void OmniTabsComponent::resized()
             loadLocalAudioButton.setBounds(audioRow.removeFromLeft(audioRow.getWidth() - 96));
             audioRow.removeFromLeft(4);
             alignAudioButton.setBounds(audioRow);
+            rightBar.removeFromTop(4);
+            separateStemsButton.setBounds(rightBar.removeFromTop(24));
             rightBar.removeFromTop(6);
             auto ytRow = rightBar.removeFromTop(26);
             youtubeUrlBox.setBounds(ytRow.removeFromLeft(ytRow.getWidth() - 102));

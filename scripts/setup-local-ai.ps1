@@ -33,9 +33,9 @@ if ($CpuOnly) {
 } else {
     Write-Host "  2. PyTorch + torchaudio CUDA 12.8 cu128 (~2.5 GB, BSD-3-Clause, https://download.pytorch.org/whl/cu128)"
 }
-Write-Host "  3. numpy / soundfile (~30 MB, BSD-3-Clause)"
-Write-Host "  * Los pesos de modelos de separacion (htdemucs_6s ~210 MB MIT / RoFormer ~350 MB) NO se descargan aqui;"
-Write-Host "    se descargan o importan bajo demanda en la fase NX-03 con verificacion SHA-256."
+Write-Host "  3. numpy / soundfile / demucs (MIT / BSD-3-Clause, ~40 MB)"
+Write-Host "  * Los pesos de modelos de separacion (htdemucs_6s ~210 MB MIT / RoFormer ~350 MB) se descargan bajo demanda"
+Write-Host "    en <AiRootDir>\models\torch_hub con consentimiento y luego operan 100 % offline."
 Write-Host ""
 
 $uvCmd = Get-Command uv -ErrorAction SilentlyContinue
@@ -66,8 +66,10 @@ Write-Host "Instalando PyTorch + torchaudio desde $indexUrl ..." -ForegroundColo
 & $uvCmd.Source pip install --python $pyExe torch torchaudio --index-url $indexUrl
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-Write-Host "Instalando dependencias auxiliares (numpy, soundfile)..." -ForegroundColor Cyan
-& $uvCmd.Source pip install --python $pyExe numpy soundfile
+Write-Host "Instalando dependencias auxiliares (numpy, soundfile, demucs MIT)..." -ForegroundColor Cyan
+& $uvCmd.Source pip install --python $pyExe numpy soundfile einops julius pyyaml tqdm dora-search openunmix
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+& $uvCmd.Source pip install --python $pyExe --no-deps demucs
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 Write-Host "Ejecutando verificacion real de tensor GPU/CPU con ai_worker.py..." -ForegroundColor Cyan

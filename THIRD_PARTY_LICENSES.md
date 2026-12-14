@@ -37,3 +37,7 @@ Estos repositorios se inspeccionaron únicamente como referencia técnica y **no
 - **IK Multimedia AmpliTube 5** (instalación local legítima v5.10.9): usado únicamente a través de interfaces oficiales (ejecutable standalone y plugin VST3). OmniTube 5 no incluye, modifica ni redistribuye binarios, presets, modelos ni logotipos de IK Multimedia.
 - **Behringer UMC ASIO Driver**: controlador de audio instalado por el usuario; nunca se redistribuye ni se modifica.
 - VST y ASIO son marcas registradas de Steinberg Media Technologies GmbH.
+- **Dependencias opcionales de IA local (instaladas bajo demanda fuera del repositorio vía `scripts/setup-local-ai.ps1 -AcceptDownload`, NO redistribuidas en el binario ni en Git)**:
+  - **PyTorch / torchaudio (`cu128`)**: licencia `BSD-3-Clause` (`https://pytorch.org/`).
+  - **Demucs v4 (`htdemucs_6s`)**: Meta AI Research, licencia `MIT` (`https://github.com/facebookresearch/demucs`); verificar condiciones de pesos antes de cualquier redistribución.
+  - **NumPy / SoundFile**: licencias `BSD-3-Clause`.

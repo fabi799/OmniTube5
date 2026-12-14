@@ -163,6 +163,23 @@ Registro de decisiones arquitectónicas (ADR). Estado actual: **ADR-0001 ACCEPTE
   - **Portabilidad y gestor de modelos (`src/ai/LocalModelManager.{h,cpp}`)**: raíz configurable en `AppSettings` (`customAiStorageDir`, sin letras de unidad hardcodeadas), rutas relativas en `models_manifest.json`, verificación de espacio libre/permisos (`GetDiskFreeSpaceExW` + sonda de escritura), importación estrictamente solo lectura con `.part` + verificación SHA-256 y claves de caché deterministas por contenido.
   - **Runtime Blackwell `sm_120` y fallback CPU**: `scripts/setup-local-ai.ps1` prepara un venv aislado Python `3.12` vía `uv` con PyTorch CUDA `cu128` (`BSD-3-Clause`, `https://download.pytorch.org/whl/cu128`, ~2.5 GB) o variante `-CpuOnly` (~250 MB); `scripts/ai_worker.py` fuerza modo offline (`HF_HUB_OFFLINE=1`, `TORCH_HUB_OFFLINE=1`), acota hilos CPU y libera VRAM (`torch.cuda.empty_cache()` + `gc.collect()`) al concluir cada trabajo.
 
+## ADR-0010 — Separación local de instrumentos (`htdemucs_6s` + `StemSetManager` + `StemPlayer`, `NX-03`)
+
+- **Estado**: **ACCEPTED** (2026-12-14, en rama `develop`).
+- **Tareas**: `NX-03` (`docs/specs/next/03_STEM_SEPARATION_LOCAL_SPEC.md`, `NEXT_PHASE_V0.7.0_SPEC.md` §7).
+- **Verificación real del runtime Blackwell `sm_120` en `E:\OmniTube5_AI\venv` (`NX-00` cerrado a `VERIFIED`)**:
+  - `Python 3.12.16`, `torch 2.11.0+cu128`, `torchaudio 2.11.0+cu128`, `demucs 4.1.0`, `soundfile 0.14.0`, `numpy 2.5.5`.
+  - `probeHardware` real sobre **NVIDIA GeForce RTX 5070** (`12,227 MiB`, driver `621.47`, CC `12.0`): `archList` incluye `sm_120`, `gpuTensorTestPassed = true` y `cpuTensorTestPassed = true`.
+- **Resultados del PoC real `htdemucs_6s` (fixture sintético multitrack propio de `12.0 s` @ `44.1 kHz`, `529,200` frames)**:
+  - **GPU RTX 5070 (descarga inicial pesos `htdemucs_6s` en `E:\OmniTube5_AI\models\torch_hub`)**: `20.18 s`, `peakVramMb = 734.78 MB` (`6 %` de VRAM).
+  - **GPU RTX 5070 100 % offline (`HF_HUB_OFFLINE=1`, `TORCH_HUB_OFFLINE=1`)**: `7.12 s` (`RTF = 0.593`, incluyendo arranque frío Python/CUDA y escritura de 6 WAV 24-bit), `peakVramMb = 734.78 MB`, `recompositionErrorDb = -17.13 dB`, **`529,200 / 529,200` frames exactos (`0` frames de deriva)**.
+  - **CPU (i5-14600K, 4 hilos) 100 % offline**: `5.32 s` (`RTF = 0.4431` en clip corto de 12 s sin sobrecoste de arranque CUDA), `peakVramMb = 0.0 MB`, `recompositionErrorDb = -17.96 dB`, **`529,200 / 529,200` frames exactos**.
+  - **Nota honesta de calidad**: `htdemucs_6s` (`MIT`, Meta AI Research) aísla 6 pistas (`vocals`, `drums`, `bass`, `guitar`, `piano`, `other`), con `guitar` y `piano` etiquetados honestamente como **experimentales**; la evaluación auditiva humana sobre grabaciones musicales reales con guitarra física queda pendiente de prueba por el usuario. El candidato alternativo `RoFormer` (`python-audio-separator`) queda registrado en el catálogo opt-in para evaluación futura si la audición humana requiere mayor aislamiento de guitarra.
+- **Integración nativa C++20**:
+  - `StemSetManager` (`src/ai/StemSetManager.{h,cpp}`): validación estricta de SR, frames idénticos y muestras finitas, caché por contenido (`<aiRoot>/cache/stems/<cacheKey>/`) y asociación por canción sin alterar `SongLibrary` v2 ni archivos originales.
+  - `StemPlayer` (`src/audio/StemPlayer.{h,cpp}`): reproducción nativa lock-free/zero-allocation de hasta 6 stems sincronizados en el bus **post-VST3** de `AudioEngine` (jamás pasan por AmpliTube VST3 ni contaminan el ring-buffer DI), sin normalizar stems individualmente, con presets honestos (`Quitar guitarra`, `Solo guitarra`, `Quitar voz`, `Solo batería`, `Restaurar`) y conmutación A/B sin doble audio en `OmniTabsComponent`.
+  - **Política YouTube**: nunca se captura PCM ni se separa audio de YouTube; el botón `Separar Stems (IA)` opera exclusivamente sobre archivos de audio locales autorizados.
+
 
 
 

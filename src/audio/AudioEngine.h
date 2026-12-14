@@ -3,6 +3,7 @@
 #include "advanced/LooperEngine.h"
 #include "advanced/MidiControllerManager.h"
 #include "amplitube/Vst3PluginHost.h"
+#include "audio/StemPlayer.h"
 #include "core/AppPaths.h"
 #include "practice/BackingTrackPlayer.h"
 #include "practice/MetronomeEngine.h"
@@ -154,6 +155,12 @@ public:
     [[nodiscard]] practice::BackingTrackPlayer& getBackingTrackPlayer() noexcept { return backingTrackPlayer; }
     [[nodiscard]] practice::BackingTrackTelemetry getBackingTrackTelemetry() const noexcept { return backingTrackPlayer.getTelemetry(); }
 
+    // Local-AI synchronized multi-stem player (decoded off-RT under callback pause, played post-VST3 outside DI ring)
+    [[nodiscard]] bool loadStemSet(const ai::StemSetRecord& stemSet, juce::String& outError);
+    void unloadStemSet();
+    [[nodiscard]] audio::StemPlayer& getStemPlayer() noexcept { return stemPlayer; }
+    [[nodiscard]] audio::StemPlayerTelemetry getStemPlayerTelemetry() const noexcept { return stemPlayer.getTelemetry(); }
+
     // Simultaneous DI + Wet lock-free session recorder (all disk I/O off-RT)
     [[nodiscard]] practice::SessionRecorder& getSessionRecorder() noexcept { return sessionRecorder; }
     [[nodiscard]] practice::RecorderTelemetry getRecorderTelemetry() const { return sessionRecorder.getTelemetry(); }
@@ -235,6 +242,7 @@ private:
     HostPlayHead hostPlayHead;
     practice::MetronomeEngine metronomeEngine;
     practice::BackingTrackPlayer backingTrackPlayer;
+    audio::StemPlayer stemPlayer;
     practice::SessionRecorder sessionRecorder;
     advanced::LooperEngine looperEngine;
     advanced::MidiControllerManager midiController;

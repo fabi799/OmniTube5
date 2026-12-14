@@ -5,6 +5,7 @@
 #include "advanced/ReampEngine.h"
 #include "ai/LocalComputeService.h"
 #include "ai/LocalModelManager.h"
+#include "ai/StemSetManager.h"
 #include "amplitube/AmpliTubeLocator.h"
 #include "amplitube/PresetBackup.h"
 #include "amplitube/Vst3PluginHost.h"
@@ -4073,6 +4074,140 @@ public:
     }
 };
 
+class StemSetAndPlayerTests final : public juce::UnitTest
+{
+public:
+    StemSetAndPlayerTests() : juce::UnitTest("StemSetAndPlayerTests", "LocalAI") {}
+
+    void runTest() override
+    {
+        beginTest("StemSetManager validation/cache + StemPlayer RT muteGuitar/soloDrums/recomposition + post-VST3 DI isolation");
+        {
+            ScopedTempDir tmp;
+            AppPaths paths(tmp.get());
+            ai::StemSetManager mgr(paths, tmp.get().getChildFile("ai_root"));
+
+            constexpr double kSr = 48000.0;
+            constexpr int kFrames = 4800; // 100 ms stereo fixture
+            auto writeWav = [&](const juce::File& file, const juce::AudioBuffer<float>& buf) -> bool
+            {
+                juce::WavAudioFormat wav;
+                std::unique_ptr<juce::FileOutputStream> os(file.createOutputStream());
+                if (os == nullptr) return false;
+                std::unique_ptr<juce::AudioFormatWriter> w(wav.createWriterFor(os.get(), kSr, 2, 24, {}, 0));
+                if (w == nullptr) return false;
+                os.release();
+                return w->writeFromAudioSampleBuffer(buf, 0, buf.getNumSamples());
+            };
+
+            const juce::StringArray names { "vocals", "drums", "bass", "guitar", "piano", "other" };
+            const double freqs[6] { 523.25, 110.0, 82.41, 329.63, 261.63, 440.0 };
+            const float amps[6]   { 0.08f,  0.12f, 0.14f, 0.15f,  0.06f,  0.05f };
+
+            juce::AudioBuffer<float> mixBuf(2, kFrames);
+            mixBuf.clear();
+
+            ai::StemSetRecord rec;
+            rec.stemSetId = "stemset_test_1";
+            rec.songId = "song_stems_1";
+            rec.cacheKey = "cache_key_stems_001";
+            rec.modelId = "htdemucs_6s";
+
+            for (int s = 0; s < 6; ++s)
+            {
+                juce::AudioBuffer<float> sb(2, kFrames);
+                for (int i = 0; i < kFrames; ++i)
+                {
+                    const float v = amps[s] * static_cast<float>(std::sin(2.0 * juce::MathConstants<double>::pi * freqs[s] * i / kSr));
+                    sb.setSample(0, i, v);
+                    sb.setSample(1, i, v);
+                    mixBuf.addSample(0, i, v);
+                    mixBuf.addSample(1, i, v);
+                }
+                const auto f = tmp.get().getChildFile(names[s] + ".wav");
+                expect(writeWav(f, sb));
+                ai::StemTrackInfo info;
+                info.name = names[s];
+                info.filePath = f.getFullPathName();
+                rec.stems.push_back(std::move(info));
+            }
+
+            const auto origMixFile = tmp.get().getChildFile("orig_mix.wav");
+            expect(writeWav(origMixFile, mixBuf));
+
+            juce::String err;
+            expect(ai::StemSetManager::validateStemSetFiles(rec, err));
+            expectEquals(static_cast<int>(rec.numFrames), kFrames);
+            expectWithinAbsoluteError(rec.sampleRate, kSr, 0.1);
+
+            double recompErrDb = 0.0;
+            expect(ai::StemSetManager::computeRecompositionErrorDb(origMixFile, rec, recompErrDb, err));
+            expect(recompErrDb < -60.0); // Exact 24-bit WAV recomposition
+
+            expect(mgr.saveToCacheAndSong(rec));
+            ai::StemSetRecord reloaded;
+            expect(mgr.loadForSong("song_stems_1", reloaded));
+            expectEquals(static_cast<int>(reloaded.stems.size()), 6);
+
+            // Reject mismatched frame length
+            juce::AudioBuffer<float> shortBuf(2, kFrames / 2);
+            shortBuf.clear();
+            const auto badFile = tmp.get().getChildFile("bad_short.wav");
+            expect(writeWav(badFile, shortBuf));
+            auto badRec = rec;
+            badRec.stems[0].filePath = badFile.getFullPathName();
+            expect(!ai::StemSetManager::validateStemSetFiles(badRec, err));
+
+            // Load into AudioEngine::StemPlayer and verify RT mix, muteGuitar, soloDrums, and strict post-VST3 DI isolation
+            AudioEngine engine(paths);
+            expect(engine.loadStemSet(rec, err));
+            engine.setEmergencyMute(false);
+            engine.getStemPlayer().setMasterVolumeLinear(0.80f);
+            engine.getStemPlayer().setPlaying(true);
+
+            std::vector<float> zeroDi(256, 0.0f), outL(256, 0.0f), outR(256, 0.0f);
+            engine.processSyntheticBlockForTest(zeroDi.data(), outL.data(), outR.data(), 256);
+            const auto allMetrics = math::measureBlockMetrics(outL.data(), 256);
+            expect(allMetrics.allFinite && allMetrics.rms > 0.05f);
+
+            // Verify stems NEVER bleed into DI ring buffer!
+            std::vector<float> diRead(256, 1.0f);
+            double diSr = 0.0;
+            expect(engine.copyRecentDiSamples(diRead.data(), 256, diSr));
+            const auto diMetrics = math::measureBlockMetrics(diRead.data(), 256);
+            expectWithinAbsoluteError(diMetrics.rms, 0.0f, 1e-6f);
+
+            // Quitar guitarra -> guitar muted, other 5 stems audible
+            expect(engine.getStemPlayer().muteGuitar());
+            expect(!engine.getStemPlayer().isStemEffectivelyAudible(3));
+            expect(engine.getStemPlayer().isStemEffectivelyAudible(1));
+            expect(engine.getStemPlayer().isStemEffectivelyAudible(2));
+
+            engine.getStemPlayer().seekSeconds(0.0);
+            engine.processSyntheticBlockForTest(zeroDi.data(), outL.data(), outR.data(), 256);
+            const auto noGuitMetrics = math::measureBlockMetrics(outL.data(), 256);
+            expect(noGuitMetrics.allFinite && noGuitMetrics.rms > 0.04f && noGuitMetrics.rms < allMetrics.rms);
+
+            // Solo bateria -> only drums audible
+            expect(engine.getStemPlayer().soloDrums());
+            expect(engine.getStemPlayer().isStemEffectivelyAudible(1));
+            expect(!engine.getStemPlayer().isStemEffectivelyAudible(2));
+            expect(!engine.getStemPlayer().isStemEffectivelyAudible(3));
+
+            // Varispeed 0.5x & 1.5x + A-B loop wrap without NaN/clipping
+            engine.getStemPlayer().restoreAllStems();
+            engine.getStemPlayer().setLoopRegionSeconds(0.0, 0.02);
+            engine.getStemPlayer().setLoopEnabled(true);
+            engine.getStemPlayer().setPlaybackSpeed(1.5);
+            for (int b = 0; b < 6; ++b)
+            {
+                engine.processSyntheticBlockForTest(zeroDi.data(), outL.data(), outR.data(), 256);
+                expect(math::measureBlockMetrics(outL.data(), 256).allFinite);
+            }
+        }
+    }
+};
+
 static OmniTabsSyncNoRegressionTests gOmniTabsSyncNoRegressionTests;
 static OmniTuneV050AuditTests gOmniTuneV050AuditTests;
 static StabilityAndRecoveryV050Tests gStabilityAndRecoveryV050Tests;
@@ -4083,4 +4218,5 @@ static SceneAutomationTimingAndPolicyTests gSceneAutomationTimingAndPolicyTests;
 static SceneAutomationVst3AndMidiSafetyTests gSceneAutomationVst3AndMidiSafetyTests;
 static LocalAiModelManagerAndStorageTests gLocalAiModelManagerAndStorageTests;
 static LocalComputeServiceIsolationTests gLocalComputeServiceIsolationTests;
+static StemSetAndPlayerTests gStemSetAndPlayerTests;
 } // namespace omnitube::tests

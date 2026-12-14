@@ -5,6 +5,11 @@ Todos los cambios relevantes del proyecto se registran aquí siguiendo [Semantic
 ## [Unreleased] — Rama `develop` (hacia `v0.6.0`, 2026-12-14)
 
 ### Añadido
+- **Separación local de instrumentos (Stems IA) (`NX-03`, `ADR-0010`, `03_STEM_SEPARATION_LOCAL_SPEC.md`)**:
+  - `scripts/ai_worker.py`: separación real de 6 pistas (`vocals`, `drums`, `bass`, `guitar`, `piano`, `other`) con **Demucs `htdemucs_6s` (MIT)** en modo 100 % offline tras descarga inicial en `<aiRoot>/models/torch_hub`, preservación exacta de frames (`0` deriva), medición `RTF` / VRAM pico y liberación inmediata de VRAM. Verificado en **RTX 5070 Blackwell `sm_120`** (`7.12 s`, `734.78 MB` VRAM) y fallback **CPU** (`5.32 s` en fixture 12 s).
+  - `src/ai/StemSetManager.{h,cpp}` y `src/audio/StemPlayer.{h,cpp}`: validación de SR/frames/finitos, caché por contenido, reproducción lock-free/zero-allocation de hasta 6 stems sincronizados en el bus **post-VST3** de `AudioEngine` (sin contaminar el DI ni pasar por AmpliTube VST3).
+  - `OmniTabsComponent`: botón `Separar Stems (IA)` / `Cancelar IA` en `Sync` (solo audio local autorizado; nunca captura YouTube) y conmutador A/B `Usar Stems IA` + presets (`Quitar Guit.`, `Solo Guit.`, `Quitar Voz`, `Solo Bat.`, `Restaurar IA`) en `Mezclador`.
+  - Suite `StemSetAndPlayerTests` (`36` aserciones); **81/81 suites Release PASS (`3.80 s`)**.
 - **Infraestructura compartida de IA local (`NX-00`, `ADR-0009`, `00_LOCAL_FIRST.md`)**:
   - `src/ai/LocalModelManager.{h,cpp}`: almacenamiento portable configurable (`AppSettingsData::customAiStorageDir`), `checkStorageHealth` (`GetDiskFreeSpaceExW` + prueba de escritura), catálogo opt-in (`htdemucs_6s`, candidato RoFormer), importación read-only atómica con `.part` y SHA-256, limpieza de caché y claves deterministas por contenido.
   - `src/ai/LocalComputeService.{h,cpp}`: worker aislado por pipes anónimos Win32 + JSONL `protocolVersion = 1` (sin puertos de red ni shell), Windows Job Object (`KILL_ON_JOB_CLOSE`, cero procesos huérfanos), staging atómico `.tmp_<jobId>`, cola acotada (1 trabajo pesado) y prioridad al audio RT (`isAudioBusyCallback`).

@@ -143,6 +143,10 @@ add_library(omnitube_core STATIC
     src/ai/LocalModelManager.cpp
     src/ai/LocalComputeService.h
     src/ai/LocalComputeService.cpp
+    src/ai/StemSetManager.h
+    src/ai/StemSetManager.cpp
+    src/audio/StemPlayer.h
+    src/audio/StemPlayer.cpp
     src/audio/AudioEngine.h
     src/audio/AudioEngine.cpp
     third_party/pitch-detector-tuner/PitchDetector.h

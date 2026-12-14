@@ -264,6 +264,24 @@ void AudioEngine::unloadBackingTrack()
     });
 }
 
+bool AudioEngine::loadStemSet(const ai::StemSetRecord& stemSet, juce::String& outError)
+{
+    bool ok = false;
+    withAudioCallbackPaused([&]
+    {
+        ok = stemPlayer.loadStemSet(stemSet, outError);
+    });
+    return ok;
+}
+
+void AudioEngine::unloadStemSet()
+{
+    withAudioCallbackPaused([&]
+    {
+        stemPlayer.unload();
+    });
+}
+
 bool AudioEngine::reampDiFileOffline(const juce::File& sourceDiWav,
                                      const juce::File& destWetWav,
                                      juce::String& outError)
@@ -848,10 +866,13 @@ void AudioEngine::processAudioBlockInternal(const float* diChannel,
     {
         const bool metroActive = metronomeEngine.isRunning();
         const bool trackActive = backingTrackPlayer.isPlaying();
+        const bool stemsActive = stemPlayer.isPlaying();
         if (metroActive)
             metronomeEngine.renderBlockAdd(outLeft, outRight, safeSamples);
         if (trackActive)
             backingTrackPlayer.renderBlockAdd(outLeft, outRight, safeSamples, currentSampleRate);
+        if (stemsActive)
+            stemPlayer.renderBlockAdd(outLeft, outRight, safeSamples, currentSampleRate);
 
         if (metroActive || trackActive)
         {
