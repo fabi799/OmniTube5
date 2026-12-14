@@ -248,3 +248,12 @@ Registro real de comprobaciones, compilaciones y pruebas ejecutadas. Ningún res
 - **Pruebas automatizadas (`scripts/test.ps1 -Config Release`)**: **81/81 suites PASS (`3.80 s`, `0` fallos)**, incluyendo `StemSetAndPlayerTests` (`36` aserciones PASS: validación SR/frames/finitos, recomposición `<-60 dB`, rechazo de longitud inconsistente, `muteGuitar`/`soloDrums`/`restoreAllStems`, loop A-B + varispeed `1.5x` y aislamiento estricto post-VST3 con `0.0` fuga al DI ring buffer).
 - **Sonda local VST3 real (`.\build\Release\OmniTube5Vst3Probe.exe`)**: **PASS** contra `AmpliTube 5` v5.11.0 (`deltaRMS = 0.00 dB`).
 - **Pendiente de verificación física**: audición humana de separación `htdemucs_6s` sobre canciones reales autorizadas con guitarra física y pruebas hardware con UMC204HD.
+
+## Registro de pruebas — Estabilización y Candidata `v0.7.0-rc1` (`NX-04`..`NX-07`, `2026-12-14`, rama `develop`)
+
+- **Compilación Release ASIO (`0.7.0-rc1`)**: **PASS** (`0` errores, `5m05s` tras cambio de `VERSION`).
+- **Pruebas automatizadas (`scripts/test.ps1 -Config Release`)**: **82/82 suites PASS (`7.15 s`, `0` fallos)**, incluyendo `CallbackTimingAndStressV070Tests` (`64/128/256/512` @ 48 kHz: `0` overruns; soak `20,000` bloques `~106.7 s`: `p99 = 12.10 µs`, `0` overruns, `0` NaN).
+- **Sonda local VST3 real (`OmniTube5Vst3Probe.exe`)**: **PASS** contra `AmpliTube 5` v5.11.0 (`deltaRMS = 0.00 dB`).
+- **Benchmark GUI (`scripts/benchmark-v070.ps1`, 3 reps × 10 s)**: `BootMs = 2474.2 ms` mediana, `IdleCPU = 0.22 %`, `MinCPU = 0.04 %`, `WS = 129.45 MB`, `PrivRAM = 156.53 MB`, `VRAM Dedicada = 56.95 MB`, `Handles = 792` (`docs/performance/benchmark_v070.json`).
+- **Estabilidad GUI (`scripts/stability-check.ps1 -Cycles 10`)**: **PASS** (`10/10` ciclos, `0` fallos, `0` procesos huérfanos, `PrivRAM 155.12 -> 155.75 MB`).
+- **Empaquetado candidato `dist/beta/` y E2E aislado `0.5.0 -> 0.7.0-rc1`**: **PASS** tras corregir el hallazgo P1 en `scripts/install.ps1` (`rollback/0.5.0` creado, `ai_worker\ai_worker.py` y `scripts\setup-local-ai.ps1` presentes, cero pesos/venv en ZIPs; `OmniTube5-0.7.0-rc1-win-x64-portable.zip` SHA-256 `65ea063974ceffce05ffd3fabc87b22b9ee29ba61959f4548a19be3699dffb05`, `installer.zip` SHA-256 `62350f87f46f5ca4e436d7ec0293287a5ab221d74ba4372deb01875b14c97468`).

@@ -1,0 +1,94 @@
+﻿{
+    "timestampUtc":  "2026-12-14T03:14:40Z",
+    "version":  "0.7.0-rc1",
+    "commit":  "7203ff4",
+    "logicalCpus":  20,
+    "repetitions":  3,
+    "idleWindowSec":  10,
+    "bootMs":  {
+                   "samples":  [
+                                   2474.2,
+                                   2441.1,
+                                   2528.6
+                               ],
+                   "median":  2474.2,
+                   "p95":  2528.6,
+                   "max":  2528.6
+               },
+    "idle":  {
+                 "cpuPct":  {
+                                "samples":  [
+                                                0.23,
+                                                0.22,
+                                                0.09
+                                            ],
+                                "median":  0.22,
+                                "max":  0.23
+                            },
+                 "workingSetMb":  {
+                                      "samples":  [
+                                                      132,
+                                                      129.45,
+                                                      129.45
+                                                  ],
+                                      "median":  129.45,
+                                      "max":  132
+                                  },
+                 "privateRamMb":  {
+                                      "samples":  [
+                                                      156.81,
+                                                      154.05,
+                                                      156.53
+                                                  ],
+                                      "median":  156.53,
+                                      "max":  156.81
+                                  },
+                 "vramDedMb":  {
+                                   "samples":  [
+                                                   56.95,
+                                                   55.7,
+                                                   57.7
+                                               ],
+                                   "median":  56.95,
+                                   "max":  57.7
+                               },
+                 "vramSharedMb":  {
+                                      "samples":  [
+                                                      3.97,
+                                                      3.72,
+                                                      3.72
+                                                  ],
+                                      "median":  3.72,
+                                      "max":  3.97
+                                  },
+                 "handles":  {
+                                 "samples":  [
+                                                 824,
+                                                 791,
+                                                 792
+                                             ],
+                                 "median":  792,
+                                 "max":  824
+                             }
+             },
+    "minimized":  {
+                      "cpuPct":  {
+                                     "samples":  [
+                                                     0.02,
+                                                     0.06,
+                                                     0.04
+                                                 ],
+                                     "median":  0.04,
+                                     "max":  0.06
+                                 },
+                      "privateRamMb":  {
+                                           "samples":  [
+                                                           156.81,
+                                                           154.11,
+                                                           156.53
+                                                       ],
+                                           "median":  156.53,
+                                           "max":  156.81
+                                       }
+                  }
+}

@@ -51,6 +51,16 @@ $sourceTabsAssets = Join-Path $sourceDir "omnitabs_assets"
 if (Test-Path -LiteralPath $sourceTabsAssets) {
     Copy-Item -Recurse -Force $sourceTabsAssets (Join-Path $portableStage "omnitabs_assets")
 }
+$sourceAiWorker = Join-Path $sourceDir "ai_worker"
+if (Test-Path -LiteralPath $sourceAiWorker) {
+    Copy-Item -Recurse -Force $sourceAiWorker (Join-Path $portableStage "ai_worker")
+}
+$setupAiScript = Join-Path $repoRoot "scripts\setup-local-ai.ps1"
+if (Test-Path -LiteralPath $setupAiScript) {
+    $scriptsStage = Join-Path $portableStage "scripts"
+    New-Item -ItemType Directory -Force -Path $scriptsStage | Out-Null
+    Copy-Item -Force $setupAiScript (Join-Path $scriptsStage "setup-local-ai.ps1")
+}
 foreach ($doc in @("README.md", "CHANGELOG.md", "THIRD_PARTY_LICENSES.md", "KNOWN_ISSUES.md", "VERSION")) {
     $docPath = Join-Path $repoRoot $doc
     if (Test-Path $docPath) { Copy-Item -Force $docPath (Join-Path $portableStage $doc) }

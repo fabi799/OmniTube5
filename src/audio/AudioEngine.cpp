@@ -699,6 +699,9 @@ void AudioEngine::processAudioBlockInternal(const float* diChannel,
     if (numSamples <= 0)
         return;
 
+    const std::int64_t cbStartTicks = juce::Time::getHighResolutionTicks();
+    atomicBlockSize.store(numSamples, std::memory_order_relaxed);
+
     smoothedInputGain.setTargetValue(targetInputGain.load(std::memory_order_relaxed));
     smoothedOutputGain.setTargetValue(targetOutputGain.load(std::memory_order_relaxed));
     const bool muted = emergencyMuted.load(std::memory_order_relaxed)
@@ -895,6 +898,67 @@ void AudioEngine::processAudioBlockInternal(const float* diChannel,
         nonFiniteBlocks.fetch_add(1, std::memory_order_relaxed);
 
     blocksProcessed.fetch_add(1, std::memory_order_relaxed);
+
+    // Record lock-free RT callback execution time (zero allocations, zero logging)
+    const std::int64_t cbEndTicks = juce::Time::getHighResolutionTicks();
+    const double elapsedSec = juce::Time::highResolutionTicksToSeconds(cbEndTicks - cbStartTicks);
+    const std::uint32_t elapsedNs = static_cast<std::uint32_t>(
+        std::clamp(elapsedSec * 1.0e9, 0.0, 4.0e9));
+    lastCallbackDurationNs.store(elapsedNs, std::memory_order_relaxed);
+    const std::uint64_t idx = callbackTimingCount.fetch_add(1, std::memory_order_relaxed);
+    callbackDurationsNs[static_cast<size_t>(idx & (kCallbackTimingRingSize - 1))].store(elapsedNs, std::memory_order_relaxed);
+
+    std::uint32_t prevMax = maxCallbackDurationNs.load(std::memory_order_relaxed);
+    while (elapsedNs > prevMax && !maxCallbackDurationNs.compare_exchange_weak(prevMax, elapsedNs, std::memory_order_relaxed)) {}
+
+    if (currentSampleRate > 0.0)
+    {
+        const double budgetNs = (static_cast<double>(numSamples) / currentSampleRate) * 1.0e9;
+        if (static_cast<double>(elapsedNs) > budgetNs)
+            callbackBudgetOverruns.fetch_add(1, std::memory_order_relaxed);
+    }
+}
+
+AudioCallbackTimingStats AudioEngine::getCallbackTimingStats() const noexcept
+{
+    AudioCallbackTimingStats st;
+    const std::uint64_t total = callbackTimingCount.load(std::memory_order_relaxed);
+    st.sampleCount = total;
+    st.lastCallbackUs = static_cast<double>(lastCallbackDurationNs.load(std::memory_order_relaxed)) / 1000.0;
+    st.maxCallbackUs = static_cast<double>(maxCallbackDurationNs.load(std::memory_order_relaxed)) / 1000.0;
+    st.overrunCount = callbackBudgetOverruns.load(std::memory_order_relaxed);
+
+    const double sr = atomicSampleRate.load(std::memory_order_relaxed);
+    const int bs = atomicBlockSize.load(std::memory_order_relaxed);
+    st.budgetUs = (sr > 0.0) ? (static_cast<double>(bs) / sr * 1.0e6) : 0.0;
+
+    const size_t n = static_cast<size_t>(std::min<std::uint64_t>(total, kCallbackTimingRingSize));
+    if (n > 0)
+    {
+        std::array<double, kCallbackTimingRingSize> sorted {};
+        for (size_t i = 0; i < n; ++i)
+            sorted[i] = static_cast<double>(callbackDurationsNs[i].load(std::memory_order_relaxed)) / 1000.0;
+        std::sort(sorted.begin(), sorted.begin() + static_cast<std::ptrdiff_t>(n));
+        auto pct = [&](double p) -> double
+        {
+            const size_t idx = static_cast<size_t>(std::round(p * static_cast<double>(n - 1)));
+            return sorted[std::min(idx, n - 1)];
+        };
+        st.p50CallbackUs = pct(0.50);
+        st.p95CallbackUs = pct(0.95);
+        st.p99CallbackUs = pct(0.99);
+    }
+    return st;
+}
+
+void AudioEngine::resetCallbackTimingStats() noexcept
+{
+    callbackTimingCount.store(0, std::memory_order_relaxed);
+    lastCallbackDurationNs.store(0, std::memory_order_relaxed);
+    maxCallbackDurationNs.store(0, std::memory_order_relaxed);
+    callbackBudgetOverruns.store(0, std::memory_order_relaxed);
+    for (auto& slot : callbackDurationsNs)
+        slot.store(0, std::memory_order_relaxed);
 }
 
 void AudioEngine::audioDeviceIOCallbackWithContext(const float* const* inputChannelData,

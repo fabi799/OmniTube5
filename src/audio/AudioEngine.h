@@ -59,6 +59,18 @@ struct AudioTelemetrySnapshot
     juce::String selectedGuitarInputName;
 };
 
+struct AudioCallbackTimingStats
+{
+    double lastCallbackUs = 0.0;
+    double p50CallbackUs = 0.0;
+    double p95CallbackUs = 0.0;
+    double p99CallbackUs = 0.0;
+    double maxCallbackUs = 0.0;
+    double budgetUs = 0.0;
+    std::uint64_t overrunCount = 0;
+    std::uint64_t sampleCount = 0;
+};
+
 // Decoupled real-time audio engine hosting Vst3PluginHost (PROJECT_SPEC.md §6, §7, §8.3, §9.7).
 // Audio callback rules: NO disk I/O, NO network, NO heap allocations, NO blocking locks, NO UI calls.
 class AudioEngine final : private juce::AudioIODeviceCallback
@@ -174,6 +186,8 @@ public:
                                           juce::String& outError);
 
     [[nodiscard]] AudioTelemetrySnapshot getTelemetrySnapshot() const;
+    [[nodiscard]] AudioCallbackTimingStats getCallbackTimingStats() const noexcept;
+    void resetCallbackTimingStats() noexcept;
     [[nodiscard]] juce::AudioDeviceManager& getDeviceManager() noexcept { return deviceManager; }
 
 private:
@@ -307,5 +321,14 @@ private:
     std::atomic<std::uint64_t> blocksProcessed { 0 };
     std::atomic<std::uint64_t> pluginBlocksProcessed { 0 };
     std::atomic<std::uint64_t> nonFiniteBlocks { 0 };
+
+    // Lock-free RT callback duration ring buffer (05_PERFORMANCE_OPTIMIZATION_SPEC.md §2, zero logging in RT)
+    static constexpr size_t kCallbackTimingRingSize = 256;
+    std::array<std::atomic<std::uint32_t>, kCallbackTimingRingSize> callbackDurationsNs {};
+    std::atomic<std::uint64_t> callbackTimingCount { 0 };
+    std::atomic<std::uint32_t> lastCallbackDurationNs { 0 };
+    std::atomic<std::uint32_t> maxCallbackDurationNs { 0 };
+    std::atomic<std::uint64_t> callbackBudgetOverruns { 0 };
+    std::atomic<int> atomicBlockSize { 256 };
 };
 } // namespace omnitube

@@ -2,7 +2,12 @@
 
 Todos los cambios relevantes del proyecto se registran aquí siguiendo [Semantic Versioning](https://semver.org/).
 
-## [Unreleased] — Rama `develop` (hacia `v0.6.0`, 2026-12-14)
+## [0.7.0-rc1] — Rama `develop` (Candidata local, 2026-12-14)
+
+### Estabilización, Auditoría y Rendimiento (`NX-04`..`NX-07`)
+- **Instrumentación lock-free del callback RT (`AudioEngine::getCallbackTimingStats`)**: medición `p50/p95/p99/max` y overruns con `getHighResolutionTicks()` sin logging ni asignaciones en RT (`CallbackTimingAndStressV070Tests`: `0` overruns en `64/128/256/512` muestras y soak `20,000` bloques).
+- **Corrección P1 de empaquetado/instalación**: `scripts/build.ps1`, `scripts/package.ps1` y `scripts/install.ps1` despliegan e instalan correctamente `ai_worker/ai_worker.py` y `scripts/setup-local-ai.ps1` (verificado en E2E `0.5.0 -> 0.7.0-rc1` con rollback automático y preservación de datos; sin empaquetar Python/PyTorch/pesos).
+- **Informes y harnesses reproducibles**: `scripts/benchmark-v070.ps1`, `scripts/stability-check.ps1`, `docs/audit/{REQUIREMENTS_MATRIX,AUDIT_SUMMARY}.md`, `docs/performance/{BENCHMARK_V0.7.0.md,benchmark_v070.json}` y `docs/validation/STABILITY_REPORT.md` (**82/82 suites PASS**, `IdleCPU = 0.22 %`, `MinCPU = 0.04 %`, `PrivRAM = 156.53 MB`, `VRAM = 56.95 MB`, `10/10` ciclos sin huérfanos).
 
 ### Añadido
 - **Separación local de instrumentos (Stems IA) (`NX-03`, `ADR-0010`, `03_STEM_SEPARATION_LOCAL_SPEC.md`)**:

@@ -2,20 +2,18 @@
 
 - **Fecha de última actualización**: 2026-12-14
 - **Versión base consolidada**: **`0.5.0`** (definida en `VERSION`, `main`, `release/0.5` y etiqueta `v0.5.0` intactos en `e41d862`)
-- **Rama activa de desarrollo**: **`develop`** (**`NX-01`, `NX-02`, `NX-00` y `NX-03` implementados y verificados offline**; listos para etapa de estabilización `NX-04`..`NX-07` / candidata `v0.7.0`)
+- **Rama activa de desarrollo**: **`develop`** (**Candidata local `0.7.0-rc1` lista**: `NX-00`..`NX-07` implementados y verificados offline; publicación estable reservada a pruebas físicas y aprobación explícita)
 - **Ramas, etiquetas y punto de recuperación**:
   - Etiqueta Git anotada **`v0.5.0`** y rama de mantenimiento **`release/0.5`** intactas en `origin` (`https://github.com/fabi799/OmniTube5.git`, privado).
   - Rama `pre-redesign-backup` conservada intacta en `dd434c7`; `feat/omnitabs-songsterr` conservada intacta en `5fb7dab`.
   - Copia de seguridad local de datos de usuario realizada el `2026-12-14` (`OmniTube5-v0.5.0-userdata-20261214_033928.zip`, fuera de Git).
   - Entorno IA local aislado instalado fuera de Git en `E:\OmniTube5_AI\venv` (`Python 3.12.16`, `torch 2.11.0+cu128`, `demucs 4.1.0`, pesos `htdemucs_6s` en `E:\OmniTube5_AI\models\torch_hub`).
+  - Paquetes candidatos locales `0.7.0-rc1` generados en `dist\beta\` (fuera de Git): `OmniTube5-0.7.0-rc1-win-x64-portable.zip` (`SHA-256: 65ea0639...`) e `installer.zip` (`SHA-256: 62350f87...`).
   - GitHub Release `v0.5.0` publicada (marcada `--prerelease` por pruebas físicas pendientes) con `OmniTube5-0.5.0-win-x64-installer.zip`, `OmniTube5-0.5.0-win-x64-portable.zip`, `SHA256SUMS.txt` y `update-manifest.json`.
 - **Estado global**:
-  - **Cierre OmniTabs (`NX-01`, `23f981d`)**: **VERIFIED OFFLINE** (`playThisTrack`/`restorePrePlayMix`, aviso `scoreRevisionHash`, playlists `.m3u/.m3u8`, benchmark `N=10,000`).
-  - **Automatización de escenas (`NX-02`, `ADR-0008`, `79344fd`)**: **IMPLEMENTED / VERIFIED OFFLINE** (`SceneAutomation.{h,cpp}`, FIFO MIDI SPSC lock-free + `restoreAutomatedSceneState`, pestaña `Escenas` en OmniTabs + host único).
-  - **Infraestructura IA local (`NX-00`, `ADR-0009`, `f9c9a83`)**: **VERIFIED** (`LocalModelManager`, `LocalComputeService` Win32 pipes + Job Object, `probeHardware` real en RTX 5070 Blackwell `sm_120`: `gpuTensorTestPassed=true`, `cpuTensorTestPassed=true`).
-  - **Separación local de stems (`NX-03`, `ADR-0010`)**: **IMPLEMENTED / VERIFIED OFFLINE** (`htdemucs_6s` real en `ai_worker.py`, PoC offline RTX 5070 `7.12 s` / `734.78 MB` VRAM vs CPU `5.32 s`, `StemSetManager` + `StemPlayer` post-VST3 + controles A/B en OmniTabs).
-  - **Compilación Release ASIO (`develop`)**: **VERDE (`0` errores)**; **Pruebas automatizadas (`OmniTube5Tests` Release)**: **81/81 suites PASS (`3.80 s`, 0 fallos)**; **Sonda VST3 real (`OmniTube5Vst3Probe.exe`)**: **PASS** contra `AmpliTube 5` v5.11.0 (`deltaRMS = 0.00 dB`).
-  - **Siguiente paso concreto**: configurar `E:\OmniTube5_AI` en `Ajustes -> IA Local` (si deseas usar el entorno instalado desde la GUI) y decidir si avanzamos a la **etapa de estabilización y auditoría (`NX-04`..`NX-07`: auditoría funcional, benchmarks de rendimiento, soak/estabilidad y preparación de candidata `v0.7.0`)** o si deseas realizar primero pruebas físicas con UMC204HD + guitarra real + audición de stems.
+  - **Fases funcionales (`NX-01`, `NX-02`, `NX-00`, `NX-03`)**: cerradas y verificadas offline en `develop` (`23f981d`, `79344fd`, `f9c9a83`, `7203ff4`), incluyendo verificación real RTX 5070 `sm_120` y PoC `htdemucs_6s`.
+  - **Estabilización y candidata `0.7.0-rc1` (`NX-04`..`NX-07`)**: **82/82 suites Release PASS (`7.15 s`)**, sonda VST3 real **PASS** (`AmpliTube 5` v5.11.0, `deltaRMS = 0.00 dB`), `IdleCPU = 0.22 %`, `MinCPU = 0.04 %`, `PrivRAM = 156.53 MB`, `VRAM = 56.95 MB`, `0` overruns RT (`64/128/256/512` + soak `20k` bloques), `10/10` ciclos GUI sin huérfanos y E2E aislado `0.5.0 -> 0.7.0-rc1` **PASS**.
+  - **Siguiente paso concreto (`NX-08` / aprobación de publicación)**: realizar tus pruebas físicas con **Behringer UMC204HD** + **Squier Affinity Stratocaster HSS** + **AmpliTube 5** + audición de stems `htdemucs_6s` en `dist\development\Release\OmniTube5.exe` (o desde `dist\beta\`), y solo tras tu validación decidir si se integra `develop` en `main` / se publica Release `v0.7.0` o si se pasa a las fases posteriores diferidas (`NX-09..12`).
     - `src/omnitabs/SongsterrHttpClient.{h,cpp}` (`WinHttpSongsterrClient` endurecido: HTTPS obligatorio, allowlist de hosts, cota 16 MB, cancelación cooperativa, `Winhttp.lib`).
     - `src/omnitabs/SongsterrClient.{h,cpp}` (UTF-8 seguro, backoff cancelable, guardas `isBlocked`/`hasPlayer`/`tracks`/`ERR_ACCESS_POLICY`, fallback CDN y parser `video-points` -> `SyncMap` + YouTube ID).
     - `SongLibrary::findBySongsterrId` (caché local 0-HTTP sin cambiar `schemaVersion=2`), `assets/omnitabs/vendor/songsterr.js` (MIT) + `window.OmniTabsBridge.convertSongsterrBundleUrl(...)` y ventana no modal `SongsterrSearchWindow` (`+ Songsterr`).

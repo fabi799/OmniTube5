@@ -150,6 +150,12 @@ if (Test-Path -LiteralPath $tabsAssetsSrc) {
     if (Test-Path -LiteralPath $tabsAssetsDev) { Remove-Item -LiteralPath $tabsAssetsDev -Recurse -Force }
     Copy-Item -Recurse -Force $tabsAssetsSrc $tabsAssetsDev
 }
+$aiWorkerSrc = Join-Path (Split-Path -Parent $exePath) "ai_worker"
+if (Test-Path -LiteralPath $aiWorkerSrc) {
+    $aiWorkerDev = Join-Path $devOutDir "ai_worker"
+    if (Test-Path -LiteralPath $aiWorkerDev) { Remove-Item -LiteralPath $aiWorkerDev -Recurse -Force }
+    Copy-Item -Recurse -Force $aiWorkerSrc $aiWorkerDev
+}
 Write-Host "[OK] Compilacion de desarrollo guardada en: $devOutDir\OmniTube5.exe" -ForegroundColor Green
 
 if ($PromoteStable) {
@@ -167,6 +173,11 @@ if ($PromoteStable) {
         $tabsAssetsStable = Join-Path $stableOutDir "omnitabs_assets"
         if (Test-Path -LiteralPath $tabsAssetsStable) { Remove-Item -LiteralPath $tabsAssetsStable -Recurse -Force }
         Copy-Item -Recurse -Force $tabsAssetsSrc $tabsAssetsStable
+    }
+    if (Test-Path -LiteralPath $aiWorkerSrc) {
+        $aiWorkerStable = Join-Path $stableOutDir "ai_worker"
+        if (Test-Path -LiteralPath $aiWorkerStable) { Remove-Item -LiteralPath $aiWorkerStable -Recurse -Force }
+        Copy-Item -Recurse -Force $aiWorkerSrc $aiWorkerStable
     }
     Write-Host "[OK] Compilacion promovida a: $stableOutDir\OmniTube5.exe" -ForegroundColor Green
 }

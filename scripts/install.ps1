@@ -140,6 +140,14 @@ try {
         if (Test-Path -LiteralPath $tabsDst) { Remove-Item -LiteralPath $tabsDst -Recurse -Force }
         Copy-Item -Recurse -Force $tabsSrc $tabsDst
     }
+    foreach ($sub in @("ai_worker", "scripts", "assets")) {
+        $subSrc = Join-Path $SourceDir $sub
+        if (Test-Path -LiteralPath $subSrc) {
+            $subDst = Join-Path $InstallDir $sub
+            if (Test-Path -LiteralPath $subDst) { Remove-Item -LiteralPath $subDst -Recurse -Force }
+            Copy-Item -Recurse -Force $subSrc $subDst
+        }
+    }
 
     # Ensure install.ps1 and uninstall.ps1 are present in InstallDir for future updates/uninstalls
     foreach ($helper in @("install.ps1", "uninstall.ps1")) {
