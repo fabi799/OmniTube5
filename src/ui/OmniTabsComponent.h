@@ -4,6 +4,7 @@
 #include "core/AppPaths.h"
 #include "omnitabs/BulkLibraryImporter.h"
 #include "omnitabs/LocalAudioAligner.h"
+#include "omnitabs/SceneAutomation.h"
 #include "omnitabs/SongLibrary.h"
 #include "omnitabs/SongsterrClient.h"
 #include "omnitabs/SongsterrHttpClient.h"
@@ -43,6 +44,7 @@ public:
     void onModuleActivated(bool headlessCaptureMode = false);
     void onModuleDeactivated();
     void refreshSceneAssociations();
+    void notifyManualSceneOverride(const juce::String& sceneId);
 
     void paint(juce::Graphics& g) override;
     void resized() override;
@@ -51,9 +53,12 @@ public:
     void filesDropped(const juce::StringArray& files, int x, int y) override;
 
     std::function<void(const juce::String& sceneId)> onLoadSceneRequested;
+    std::function<bool(const juce::String& sceneId,
+                       const omnitabs::PreloadedScenePayload* preloaded,
+                       juce::String& outError)> onAutomatedSceneLoadRequested;
 
 private:
-    enum class RightPanelTab { mixer = 0, soundfont = 1, sync = 2 };
+    enum class RightPanelTab { mixer = 0, soundfont = 1, sync = 2, automation = 3 };
     enum class LibraryFilter { all = 0, favorites = 1, queue = 2, missing = 3 };
 
     class TrackMixerRow;
@@ -111,6 +116,10 @@ private:
     void pushSyncMapToWeb();
     void addSyncPointAtCurrentPosition();
     void refreshSyncPointsLabel();
+    void rearmSceneAutomation();
+    void evaluateSceneAutomation(uint64_t generation, double mediaTimeMs, bool isPlaying, double playbackSpeed);
+    void executeSceneCue(const omnitabs::SceneCue& cue, const omnitabs::PreloadedScenePayload* preloaded);
+    void refreshAutomationUi();
     void updateStatus(const juce::String& msg);
 
     AppPaths appPaths;
@@ -122,6 +131,9 @@ private:
     omnitabs::TrackMixerModel mixerModel;
     omnitabs::SyncMap activeSyncMap;
     omnitabs::TransportCoordinator transport;
+    omnitabs::SceneAutomationDocument sceneAutomationDoc;
+    omnitabs::SceneAutomationEngine sceneAutomationEngine;
+    int selectedCueIndex = -1;
 
     std::vector<omnitabs::SongLibraryEntry> filteredEntries;
     std::vector<omnitabs::SongQueueEntry> filteredQueueEntries;
@@ -209,6 +221,7 @@ private:
     juce::TextButton rightTabMixerBtn;
     juce::TextButton rightTabSoundBtn;
     juce::TextButton rightTabSyncBtn;
+    juce::TextButton rightTabAutoBtn;
 
     // Right Tab 1: Real Track Mixer
     juce::Label mixerModeBanner;
@@ -252,6 +265,27 @@ private:
     juce::Label rigAssocHeaderLabel;
     juce::ComboBox linkedSceneBox;
     juce::TextButton loadLinkedSceneButton;
+
+    // Right Tab 4: Scene Automation per Song & Bar Occurrence (02_SCENE_AUTOMATION_SPEC)
+    juce::Label autoHeaderLabel;
+    juce::ToggleButton autoEnableToggle;
+    juce::TextButton autoPanicOffButton;
+    juce::ComboBox autoOverrideBox;
+    juce::ComboBox autoSeekPolicyBox;
+    juce::Label autoStatusBanner;
+    juce::ComboBox autoCueSceneBox;
+    juce::ComboBox autoCueActionBox;
+    juce::Label autoPreRollLabel;
+    juce::Slider autoPreRollSlider;
+    juce::TextButton autoAddCueButton;
+    juce::TextButton autoTestCueButton;
+    juce::TextButton autoDupCueButton;
+    juce::TextButton autoDelCueButton;
+    juce::TextButton autoUndoButton;
+    juce::TextButton autoRedoButton;
+    juce::TextButton autoSaveButton;
+    juce::ComboBox autoCueSelectBox;
+    juce::TextEditor autoCueListPreview;
 
     // Bottom OmniTabs transport bar
     juce::TextButton playPauseButton;

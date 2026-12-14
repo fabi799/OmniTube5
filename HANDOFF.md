@@ -2,16 +2,17 @@
 
 - **Fecha de última actualización**: 2026-12-14
 - **Versión base consolidada**: **`0.5.0`** (definida en `VERSION`, `main`, `release/0.5` y etiqueta `v0.5.0` intactos en `e41d862`)
-- **Rama activa de desarrollo**: **`develop`** (creada desde `feat/omnitabs-songsterr` `5fb7dab`; `NX-01` cerrado y verificado offline; en curso `NX-02` automatización de escenas)
+- **Rama activa de desarrollo**: **`develop`** (creada desde `feat/omnitabs-songsterr` `5fb7dab`; **`NX-01` y `NX-02` verificados offline**; listo para candidata `v0.6.0` o arranque de `NX-00` infraestructura IA local)
 - **Ramas, etiquetas y punto de recuperación**:
   - Etiqueta Git anotada **`v0.5.0`** y rama de mantenimiento **`release/0.5`** intactas en `origin` (`https://github.com/fabi799/OmniTube5.git`, privado).
   - Rama `pre-redesign-backup` conservada intacta en `dd434c7`; `feat/omnitabs-songsterr` conservada intacta en `5fb7dab`.
   - Copia de seguridad local de datos de usuario realizada el `2026-12-14` (`OmniTube5-v0.5.0-userdata-20261214_033928.zip`, fuera de Git).
   - GitHub Release `v0.5.0` publicada (marcada `--prerelease` por pruebas físicas pendientes) con `OmniTube5-0.5.0-win-x64-installer.zip`, `OmniTube5-0.5.0-win-x64-portable.zip`, `SHA256SUMS.txt` y `update-manifest.json`.
 - **Estado global**:
-  - **Cierre OmniTabs (`NX-01`, `01_OMNITABS_CIERRE_SPEC.md`)**: **VERIFIED OFFLINE** en `develop`:
-    - `TrackMixerModel::playThisTrack` / `restorePrePlayMix` + botón «Tocar esta pista» en `OmniTabsComponent`, control de `scoreRevisionHash` con aviso de remapeo, importación `.m3u`/`.m3u8` (`#EXTINF:`) en `BulkLibraryImporter` y benchmark `N = 10,000` metadatos (`165.0 ms` build / `15.66 ms` búsqueda).
-    - **Compilación Release ASIO (`develop`)**: **VERDE (`0` errores)**; **Pruebas automatizadas (`OmniTube5Tests` Release)**: **75/75 suites PASS (`3.00 s`, 0 fallos)**.
+  - **Cierre OmniTabs (`NX-01`, `01_OMNITABS_CIERRE_SPEC.md`)**: **VERIFIED OFFLINE** en `develop` (`23f981d`): `playThisTrack`/`restorePrePlayMix`, aviso `scoreRevisionHash`, playlists `.m3u/.m3u8` y benchmark `N=10,000` (`165.0 ms` build / `15.66 ms` búsqueda).
+  - **Automatización de escenas (`NX-02`, `ADR-0008`, `02_SCENE_AUTOMATION_SPEC.md`)**: **IMPLEMENTED / VERIFIED OFFLINE** en `develop`: `SceneAutomation.{h,cpp}`, FIFO MIDI SPSC lock-free + `restoreAutomatedSceneState` en `AudioEngine`, pestaña `Escenas` en `OmniTabsComponent` + host único en `MainComponent`.
+  - **Compilación Release ASIO (`develop`)**: **VERDE (`0` errores)**; **Pruebas automatizadas (`OmniTube5Tests` Release)**: **78/78 suites PASS (`2.69 s`, 0 fallos)**; **Sonda VST3 real (`OmniTube5Vst3Probe.exe`)**: **PASS** contra `AmpliTube 5` v5.11.0 (`deltaRMS = 0.00 dB`).
+  - **Próxima fase (`NX-00` + `NX-03`, NO iniciada todavía)**: infraestructura compartida de IA local (`docs/specs/next/00_LOCAL_FIRST.md` — detección real RTX 5070 Blackwell `sm_120` + worker aislado por pipes JSONL) y evaluación/integración de separación local de stems (`docs/specs/next/03_STEM_SEPARATION_LOCAL_SPEC.md`), o preparación local de candidata `v0.6.0` antes de iniciar IA.
     - `src/omnitabs/SongsterrHttpClient.{h,cpp}` (`WinHttpSongsterrClient` endurecido: HTTPS obligatorio, allowlist de hosts, cota 16 MB, cancelación cooperativa, `Winhttp.lib`).
     - `src/omnitabs/SongsterrClient.{h,cpp}` (UTF-8 seguro, backoff cancelable, guardas `isBlocked`/`hasPlayer`/`tracks`/`ERR_ACCESS_POLICY`, fallback CDN y parser `video-points` -> `SyncMap` + YouTube ID).
     - `SongLibrary::findBySongsterrId` (caché local 0-HTTP sin cambiar `schemaVersion=2`), `assets/omnitabs/vendor/songsterr.js` (MIT) + `window.OmniTabsBridge.convertSongsterrBundleUrl(...)` y ventana no modal `SongsterrSearchWindow` (`+ Songsterr`).

@@ -2,6 +2,20 @@
 
 Todos los cambios relevantes del proyecto se registran aquí siguiendo [Semantic Versioning](https://semver.org/).
 
+## [Unreleased] — Rama `develop` (hacia `v0.6.0`, 2026-12-14)
+
+### Añadido
+- **Cierre de OmniTabs (`NX-01`, `01_OMNITABS_CIERRE_SPEC.md`)**:
+  - Acción reversible **«Tocar esta pista»** (`TrackMixerModel::playThisTrack` / `restorePrePlayMix` + botón en `OmniTabsComponent`) para silenciar solo la pista seleccionada en modo sintetizador MIDI.
+  - Seguimiento de revisión de partitura (`scoreRevisionHash`) en `TrackMixerModel` con advertencia explícita al remapear mezclas sobre una revisión modificada.
+  - Soporte de importación de playlists **`.m3u` / `.m3u8`** (`#EXTINF:`) en `BulkLibraryImporter::importSongListToQueue`.
+  - Suite `OmniTabsClosureV060Tests` incluyendo benchmark de metadatos `N = 10,000` (`165.0 ms` indexado / `15.66 ms` búsqueda).
+- **Automatización segura de escenas AmpliTube por canción y compás (`NX-02`, `ADR-0008`, `02_SCENE_AUTOMATION_SPEC.md`)**:
+  - `src/omnitabs/SceneAutomation.{h,cpp}`: modelo `SceneCue` con `barOccurrence` (repeticiones/endings), 3 modos de acción (`snapshot`, `midiProgramOrCc`, `manualReminder`), persistencia JSON atómica en `%LOCALAPPDATA%\OmniTube5\omnitabs\automation\`, Undo/Redo, motor temporal acoplado a `TransportCoordinator`/`SyncMap`, precarga en RAM sin I/O en transición, políticas de Seek/Override y circuit-breaker.
+  - `AudioEngine`: FIFO SPSC lock-free `automationMidiFifo` (`enqueueAutomationMidiMessage`) para cues MIDI PC/CC sin pausa del callback RT y `restoreAutomatedSceneState` con techo de ganancia seguro y preservación estricta de `emergencyMute`.
+  - `OmniTabsComponent` + `MainComponent`: 4.ª pestaña compacta **`Escenas`** en el panel derecho de OmniTabs enlazada al único host VST3 existente (con override automático cuando el usuario cambia manualmente de escena en Rig/Mis sonidos).
+  - 3 suites nuevas (`SceneAutomationModelAndPersistenceTests`, `SceneAutomationTimingAndPolicyTests`, `SceneAutomationVst3AndMidiSafetyTests` con 100 transiciones consecutivas); **78/78 suites Release PASS (`2.69 s`)** y `OmniTube5Vst3Probe` **PASS** contra `AmpliTube 5` v5.11.0.
+
 ## [Unreleased] — Rama `feat/omnitabs-songsterr` (2026-12-10)
 
 ### Añadido

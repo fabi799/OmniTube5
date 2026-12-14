@@ -138,6 +138,19 @@ Registro de decisiones arquitectónicas (ADR). Estado actual: **ADR-0001 ACCEPTE
   - **Aislamiento y política de degradación**: el buscador vive en una ventana no modal dedicada (`SongsterrSearchWindow`, HWND propio sobre WebView2). Nunca se eluden CAPTCHAs ni controles anti-bot: ante `ERR_ACCESS_POLICY`/bloqueo, se muestra error claro y el botón `Abrir en navegador` (`fallbackUrl`) sin afectar a las canciones locales ni al núcleo de audio.
   - **Higiene Git**: `/PruebaIntegracion/` excluido en `.gitignore` para no versionar copias duplicadas de JUCE/WebView2/alphaTab ni bases de datos locales.
 
+## ADR-0008 — Automatización segura de escenas AmpliTube por canción y compás (`NX-02`)
+
+- **Estado**: **ACCEPTED** (2026-12-14, en rama `develop`).
+- **Tareas**: `NX-02` (`docs/specs/next/02_SCENE_AUTOMATION_SPEC.md`, `NEXT_PHASE_V0.7.0_SPEC.md` §5).
+- **Decisión**:
+  - **Sin segundo host VST3**: reutilizar el único `AudioEngine` + `Vst3PluginHost` + `SceneManager` + `RecoveryJournal` existentes. No instanciar una segunda instancia de AmpliTube 5 por defecto (coste de CPU/RAM, licencia y riesgos de estabilidad).
+  - **Tres tipos de cue honestos (`src/omnitabs/SceneAutomation.{h,cpp}`)**:
+    1. `snapshot`: restauración de estado opaco VST3 precargado en memoria (`PreloadedScenePayload`, cero I/O de disco en la transición) vía `AudioEngine::restoreAutomatedSceneState` (`withAudioCallbackPaused` con fade-out/fade-in seguro de ~25 ms + techo de ganancia `kMaxSafeAutomatedOutputGain = 0.50f` + preservación estricta de `emergencyMute`).
+    2. `midiProgramOrCc`: inyección lock-free SPSC (`AudioEngine::automationMidiFifo`, 64 slots, productor único Message Thread -> consumidor único RT Audio Thread) directamente en `pluginMidiBuffer`, sin pausas de callback ni asignaciones, usando canal/PC/CC explícitamente configurados por el usuario.
+    3. `manualReminder`: aviso visual no intrusivo sin tocar el plugin (recomendado como fallback honesto para modos con jitter alto como YouTube IFrame).
+  - **Modelo temporal y persistencia**: `SceneCue` direccionado por `(barOccurrence, barIndex, barPosition)` para distinguir repeticiones/endings/saltos; `derivedTimeMs` recalculado desde `SyncMap` (nunca única fuente de verdad); estrictamente **opt-in** por canción (`automationEnabled = false`, `autoLoadInitialSceneOnOpen = false`); persistencia JSON atómica independiente en `%LOCALAPPDATA%\OmniTube5\omnitabs\automation\<songId>.automation.json` (`schemaVersion = 1`) sin romper `SongLibrary` v2 ni modificar partituras originales.
+  - **Protecciones operativas**: políticas configurables de Seek (por defecto restaura como máximo el último cue previo sin disparar en cascada los intermedios saltados), rearme limpio en seek atrás / bucle A-B / cambio de velocidad, `OverrideMode` manual (`untilNextCue` / `lockedUntilReenabled`), circuito de protección tras `2` fallos consecutivos y aviso explícito de límites de precisión por backend (`Audio Local` vs `Synth alphaTab` vs `YouTube IFrame`).
+
 
 
 

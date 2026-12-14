@@ -94,6 +94,15 @@ public:
     [[nodiscard]] bool capturePluginState(juce::MemoryBlock& outState);
     [[nodiscard]] bool restorePluginState(const juce::MemoryBlock& state, juce::String& outError);
 
+    // Lock-free SPSC MIDI PC/CC injection for lightweight scene automation (Message Thread -> RT Thread, zero callback pause)
+    bool enqueueAutomationMidiMessage(const juce::MidiMessage& msg) noexcept;
+
+    // Safe automated snapshot restore: restores state off-RT and clamps output gain without ever touching emergencyMute
+    [[nodiscard]] bool restoreAutomatedSceneState(const juce::MemoryBlock& state,
+                                                  float inputGainLinear,
+                                                  float safeOutputGainLinear,
+                                                  juce::String& outError);
+
     [[nodiscard]] bool isPluginLoaded() const noexcept { return pluginHost.isLoaded(); }
     [[nodiscard]] juce::AudioPluginInstance* getActivePluginInstance() noexcept { return pluginHost.getRawInstance(); }
 
@@ -174,6 +183,7 @@ private:
                                    float* outLeft,
                                    float* outRight,
                                    int numSamples) noexcept;
+    void drainAutomationMidiToRtBuffer(juce::MidiBuffer& destBuffer) noexcept;
     void prepareInternalBuffers(double sampleRate, int blockSize);
 
     template <typename Fn>
@@ -233,6 +243,11 @@ private:
     // Guitar input channel selection (hardware channel index -> active callback slot)
     std::atomic<int> selectedGuitarInputChannel { 0 };
     std::atomic<int> activeDiCallbackChannelIndex { 0 };
+
+    // Lock-free SPSC MIDI FIFO for scene automation PC/CC (Message Thread -> RT Audio Thread)
+    static constexpr int kAutomationMidiFifoCapacity = 64;
+    juce::AbstractFifo automationMidiFifo { kAutomationMidiFifoCapacity };
+    std::array<advanced::ShortMidiEvent, kAutomationMidiFifoCapacity> automationMidiRing {};
 
     // Pre-allocated RT buffers (resized ONLY outside the audio callback)
     juce::AudioBuffer<float> pluginProcessBuffer;

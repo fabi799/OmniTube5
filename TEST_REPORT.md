@@ -215,3 +215,13 @@ Registro real de comprobaciones, compilaciones y pruebas ejecutadas. Ningún res
   - Importación de playlist `.m3u8` con `#EXTINF:` y matching local (`9` aserciones PASS).
   - Benchmark de metadatos `N = 10,000`: **`buildMs = 165.0 ms`**, **`searchMs = 15.66 ms`** (`4` aserciones PASS).
 - **Pendiente de verificación física**: escucha humana de SoundFonts SF3 / mezclador y pruebas físicas UMC204HD + guitarra real.
+
+## Registro de pruebas — Automatización de escenas `NX-02` (`2026-12-14`, rama `develop`)
+
+- **Compilación Release ASIO incremental (`scripts/build.ps1 -Config Release -EnableAsio -JuceDir .\references\JUCE`)**: **PASS** (`0` errores, `27 s`).
+- **Pruebas automatizadas (`scripts/test.ps1 -Config Release`)**: **78/78 suites PASS (`2.69 s`, `0` fallos)**, incluyendo las 3 suites nuevas de `02_SCENE_AUTOMATION_SPEC.md`:
+  - `SceneAutomationModelAndPersistenceTests`: opt-in por defecto, CRUD, ordenación con repeticiones `barOccurrence`, recálculo `SyncMap`, Undo/Redo, persistencia JSON atómica y aviso por desajuste de revisión/SyncMap (`33` aserciones PASS).
+  - `SceneAutomationTimingAndPolicyTests`: reproducción normal sin duplicados, seek adelante sin cascada de saltados, seek atrás / bucle A-B, velocidades `50/100/150 %`, `OverrideMode`, rechazo de `sessionGeneration` obsoleto y circuit-breaker tras 2 fallos (`30` aserciones PASS).
+  - `SceneAutomationVst3AndMidiSafetyTests`: **100 transiciones automatizadas consecutivas** (`50` MIDI PC/CC vía FIFO SPSC lock-free + `50` snapshots VST3 precargados en RAM), latencia sintética `p50 = 2.00 ms / p95 = 2.00 ms / max = 2.00 ms`, `0` duplicados, `0` NaN/clipping, `emergencyMute` preservado y techo de ganancia seguro `<= 0.50` (`77,120` aserciones PASS).
+- **Sonda local VST3 real (`.\build\Release\OmniTube5Vst3Probe.exe`)**: **PASS** contra `AmpliTube 5` v5.11.0 (`13,752` bytes estado opaco, `finite = true`, `deltaRMS = 0.00 dB`).
+- **Pendiente de verificación física**: audición manual de transiciones de escenas en vivo con AmpliTube 5 + Behringer UMC204HD + guitarra real a volumen seguro.

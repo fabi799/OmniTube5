@@ -374,6 +374,66 @@ bool AudioEngine::restorePluginState(const juce::MemoryBlock& state, juce::Strin
     return ok;
 }
 
+bool AudioEngine::enqueueAutomationMidiMessage(const juce::MidiMessage& msg) noexcept
+{
+    const int sz = msg.getRawDataSize();
+    if (sz <= 0 || sz > 3)
+        return false;
+
+    const auto scope = automationMidiFifo.write(1);
+    if (scope.blockSize1 <= 0)
+        return false;
+
+    const auto* raw = msg.getRawData();
+    auto& slot = automationMidiRing[static_cast<size_t>(scope.startIndex1)];
+    slot.b0 = raw[0];
+    slot.b1 = (sz >= 2) ? raw[1] : 0;
+    slot.b2 = (sz >= 3) ? raw[2] : 0;
+    slot.size = static_cast<std::uint8_t>(sz);
+    return true;
+}
+
+bool AudioEngine::restoreAutomatedSceneState(const juce::MemoryBlock& state,
+                                             float inputGainLinear,
+                                             float safeOutputGainLinear,
+                                             juce::String& outError)
+{
+    if (!restorePluginState(state, outError))
+        return false;
+
+    // Never unmute emergencyMute; clamp output gain strictly to a safe automated ceiling
+    setInputGainLinear(std::clamp(std::isfinite(inputGainLinear) ? inputGainLinear : 1.0f, 0.0f, 2.0f));
+    setOutputGainLinear(std::clamp(std::isfinite(safeOutputGainLinear) ? safeOutputGainLinear : 0.25f, 0.0f, 0.50f));
+    return true;
+}
+
+void AudioEngine::drainAutomationMidiToRtBuffer(juce::MidiBuffer& destBuffer) noexcept
+{
+    const int ready = automationMidiFifo.getNumReady();
+    if (ready <= 0)
+        return;
+
+    const auto scope = automationMidiFifo.read(ready);
+    for (int i = 0; i < scope.blockSize1; ++i)
+    {
+        const auto& ev = automationMidiRing[static_cast<size_t>(scope.startIndex1 + i)];
+        if (ev.size >= 1 && ev.size <= 3)
+        {
+            const std::uint8_t raw[3] = { ev.b0, ev.b1, ev.b2 };
+            destBuffer.addEvent(raw, static_cast<int>(ev.size), 0);
+        }
+    }
+    for (int i = 0; i < scope.blockSize2; ++i)
+    {
+        const auto& ev = automationMidiRing[static_cast<size_t>(scope.startIndex2 + i)];
+        if (ev.size >= 1 && ev.size <= 3)
+        {
+            const std::uint8_t raw[3] = { ev.b0, ev.b1, ev.b2 };
+            destBuffer.addEvent(raw, static_cast<int>(ev.size), 0);
+        }
+    }
+}
+
 void AudioEngine::setPluginBypassed(bool bypassed) noexcept
 {
     pluginBypassed.store(bypassed, std::memory_order_relaxed);
@@ -696,6 +756,7 @@ void AudioEngine::processAudioBlockInternal(const float* diChannel,
     {
         pluginMidiBuffer.clear();
         midiController.drainMidiToRtBuffer(pluginMidiBuffer);
+        drainAutomationMidiToRtBuffer(pluginMidiBuffer);
         const int activeCh = std::min(bufChannels,
                                       std::max({ 2,
                                                  pluginHost.getTotalNumInputChannels(),

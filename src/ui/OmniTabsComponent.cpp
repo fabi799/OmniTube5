@@ -658,9 +658,14 @@ OmniTabsComponent::OmniTabsComponent(const AppPaths& paths,
     rightTabSoundBtn.onClick = [this] { setRightPanelTab(RightPanelTab::soundfont); };
     addAndMakeVisible(rightTabSoundBtn);
 
-    rightTabSyncBtn.setButtonText("Sync / Rig");
+    rightTabSyncBtn.setButtonText("Sync");
     rightTabSyncBtn.onClick = [this] { setRightPanelTab(RightPanelTab::sync); };
     addAndMakeVisible(rightTabSyncBtn);
+
+    rightTabAutoBtn.setButtonText("Escenas");
+    rightTabAutoBtn.setTooltip(juce::String::fromUTF8("Automatización opt-in de escenas AmpliTube por canción y compás"));
+    rightTabAutoBtn.onClick = [this] { setRightPanelTab(RightPanelTab::automation); };
+    addAndMakeVisible(rightTabAutoBtn);
 
     // Right Tab 1: Real Per-Track Mixer
     mixerModeBanner.setText(juce::String::fromUTF8("Modo Sintetizador MIDI: Mute, Solo y Volumen por pista en vivo (sin reiniciar)."), juce::dontSendNotification);
@@ -962,6 +967,219 @@ OmniTabsComponent::OmniTabsComponent(const AppPaths& paths,
             onLoadSceneRequested(currentSong->linkedSceneId);
     };
     addAndMakeVisible(loadLinkedSceneButton);
+
+    // Right Tab 4: Scene Automation per Song & Bar Occurrence
+    autoHeaderLabel.setText(juce::String::fromUTF8("AUTOMATIZACIÓN DE ESCENAS (OPT-IN)"), juce::dontSendNotification);
+    autoHeaderLabel.setFont(ds::monoFont(11.0f, true));
+    autoHeaderLabel.setColour(juce::Label::textColourId, ds::color::kAccentCopper);
+    addAndMakeVisible(autoHeaderLabel);
+
+    autoEnableToggle.setButtonText("Activar");
+    autoEnableToggle.setToggleState(false, juce::dontSendNotification);
+    autoEnableToggle.onClick = [this]
+    {
+        sceneAutomationDoc.setAutomationEnabled(autoEnableToggle.getToggleState());
+        rearmSceneAutomation();
+        refreshAutomationUi();
+    };
+    addAndMakeVisible(autoEnableToggle);
+
+    autoPanicOffButton.setButtonText("Desactivar");
+    autoPanicOffButton.setTooltip(juce::String::fromUTF8("Desactiva la automatización al instante y devuelve control manual"));
+    autoPanicOffButton.onClick = [this]
+    {
+        sceneAutomationDoc.setAutomationEnabled(false);
+        autoEnableToggle.setToggleState(false, juce::dontSendNotification);
+        sceneAutomationEngine.disarm();
+        refreshAutomationUi();
+        updateStatus(juce::String::fromUTF8("Automatización desactivada: control manual restaurado."));
+    };
+    addAndMakeVisible(autoPanicOffButton);
+
+    autoOverrideBox.addItem("Auto normal", 1);
+    autoOverrideBox.addItem("Manual hasta sig. cue", 2);
+    autoOverrideBox.addItem("Bloquear escena", 3);
+    autoOverrideBox.setSelectedId(1, juce::dontSendNotification);
+    autoOverrideBox.onChange = [this]
+    {
+        const int id = autoOverrideBox.getSelectedId();
+        if (id == 2) sceneAutomationEngine.setOverrideMode(omnitabs::SceneOverrideMode::untilNextCue);
+        else if (id == 3) sceneAutomationEngine.setOverrideMode(omnitabs::SceneOverrideMode::lockedUntilReenabled);
+        else sceneAutomationEngine.setOverrideMode(omnitabs::SceneOverrideMode::none);
+        refreshAutomationUi();
+    };
+    addAndMakeVisible(autoOverrideBox);
+
+    autoSeekPolicyBox.addItem("Seek: última escena previa", 1);
+    autoSeekPolicyBox.addItem("Seek: mantener manual", 2);
+    autoSeekPolicyBox.setSelectedId(1, juce::dontSendNotification);
+    autoSeekPolicyBox.onChange = [this]
+    {
+        sceneAutomationDoc.setSeekPolicy(autoSeekPolicyBox.getSelectedId() == 2
+            ? omnitabs::SceneSeekPolicy::keepManual
+            : omnitabs::SceneSeekPolicy::restoreLastPriorCue);
+        rearmSceneAutomation();
+        refreshAutomationUi();
+    };
+    addAndMakeVisible(autoSeekPolicyBox);
+
+    autoStatusBanner.setFont(ds::uiFont(10.5f));
+    autoStatusBanner.setColour(juce::Label::textColourId, ds::color::kTextSecondary);
+    autoStatusBanner.setJustificationType(juce::Justification::topLeft);
+    addAndMakeVisible(autoStatusBanner);
+
+    autoCueSceneBox.setTextWhenNothingSelected("Elegir escena...");
+    addAndMakeVisible(autoCueSceneBox);
+
+    autoCueActionBox.addItem("Snapshot VST3", 1);
+    autoCueActionBox.addItem("MIDI PC/CC (lock-free)", 2);
+    autoCueActionBox.addItem("Aviso manual", 3);
+    autoCueActionBox.setSelectedId(1, juce::dontSendNotification);
+    addAndMakeVisible(autoCueActionBox);
+
+    autoPreRollLabel.setText("Pre-roll ms:", juce::dontSendNotification);
+    autoPreRollLabel.setFont(ds::monoFont(10.5f));
+    addAndMakeVisible(autoPreRollLabel);
+
+    autoPreRollSlider.setSliderStyle(juce::Slider::LinearHorizontal);
+    autoPreRollSlider.setTextBoxStyle(juce::Slider::TextBoxRight, false, 42, 20);
+    autoPreRollSlider.setRange(0.0, 300.0, 5.0);
+    autoPreRollSlider.setValue(30.0, juce::dontSendNotification);
+    addAndMakeVisible(autoPreRollSlider);
+
+    autoAddCueButton.setButtonText("+ En compás");
+    autoAddCueButton.onClick = [this]
+    {
+        if (!currentSong.has_value())
+        {
+            updateStatus("Carga primero una canción para programar cues.");
+            return;
+        }
+        const int sIdx = autoCueSceneBox.getSelectedItemIndex();
+        const bool hasScene = (sIdx >= 0 && sIdx < static_cast<int>(cachedScenes.size()));
+        const auto actId = autoCueActionBox.getSelectedId();
+        const auto actType = (actId == 2) ? omnitabs::SceneCueActionType::midiProgramOrCc
+                           : (actId == 3) ? omnitabs::SceneCueActionType::manualReminder
+                                          : omnitabs::SceneCueActionType::snapshot;
+        if (actType == omnitabs::SceneCueActionType::snapshot && !hasScene)
+        {
+            updateStatus("Guarda o selecciona una escena de AmpliTube para añadir un cue Snapshot.");
+            return;
+        }
+
+        const auto snap = transport.getSnapshot();
+        omnitabs::SceneCue cue;
+        cue.songId = currentSong->id;
+        cue.scoreRevisionHash = currentSong->scoreSha256Hex;
+        cue.syncMapKey = activeSyncMap.mediaSourceKey;
+        cue.barIndex = std::max(0, snap.state == omnitabs::TransportState::playing ? snap.currentBarIndex : lastClickedBarIndex);
+        cue.barPosition = (snap.state == omnitabs::TransportState::playing) ? 0.0 : lastClickedBarPosition;
+        cue.barOccurrence = 0;
+        cue.actionType = actType;
+        cue.preRollMs = autoPreRollSlider.getValue();
+        if (hasScene)
+        {
+            cue.sceneId = cachedScenes[static_cast<size_t>(sIdx)].sceneId;
+            cue.sceneNameHint = cachedScenes[static_cast<size_t>(sIdx)].name;
+            cue.label = cue.sceneNameHint;
+        }
+        else
+        {
+            cue.label = (actType == omnitabs::SceneCueActionType::midiProgramOrCc) ? "MIDI PC 0" : "Aviso manual";
+        }
+        if (actType == omnitabs::SceneCueActionType::midiProgramOrCc)
+        {
+            cue.midiChannel = 1;
+            cue.midiProgram = std::max(0, sIdx);
+        }
+
+        (void) sceneAutomationDoc.upsertCue(std::move(cue));
+        sceneAutomationDoc.recomputeDerivedTimes(activeSyncMap);
+        rearmSceneAutomation();
+        refreshAutomationUi();
+        updateStatus("Cue de escena añadido en compás " + juce::String(cue.barIndex + 1) + ".");
+    };
+    addAndMakeVisible(autoAddCueButton);
+
+    autoTestCueButton.setButtonText("Probar");
+    autoTestCueButton.onClick = [this]
+    {
+        const auto& cues = sceneAutomationDoc.getConfig().cues;
+        const int idx = autoCueSelectBox.getSelectedItemIndex();
+        if (idx >= 0 && idx < static_cast<int>(cues.size()))
+            executeSceneCue(cues[static_cast<size_t>(idx)], nullptr);
+    };
+    addAndMakeVisible(autoTestCueButton);
+
+    autoDupCueButton.setButtonText("Duplicar");
+    autoDupCueButton.onClick = [this]
+    {
+        const auto& cues = sceneAutomationDoc.getConfig().cues;
+        const int idx = autoCueSelectBox.getSelectedItemIndex();
+        if (idx >= 0 && idx < static_cast<int>(cues.size()))
+        {
+            (void) sceneAutomationDoc.duplicateCueById(cues[static_cast<size_t>(idx)].id, 1);
+            sceneAutomationDoc.recomputeDerivedTimes(activeSyncMap);
+            rearmSceneAutomation();
+            refreshAutomationUi();
+        }
+    };
+    addAndMakeVisible(autoDupCueButton);
+
+    autoDelCueButton.setButtonText("Borrar");
+    autoDelCueButton.onClick = [this]
+    {
+        const auto& cues = sceneAutomationDoc.getConfig().cues;
+        const int idx = autoCueSelectBox.getSelectedItemIndex();
+        if (idx >= 0 && idx < static_cast<int>(cues.size()))
+        {
+            (void) sceneAutomationDoc.removeCueById(cues[static_cast<size_t>(idx)].id);
+            rearmSceneAutomation();
+            refreshAutomationUi();
+        }
+    };
+    addAndMakeVisible(autoDelCueButton);
+
+    autoUndoButton.setButtonText("Undo");
+    autoUndoButton.onClick = [this]
+    {
+        if (sceneAutomationDoc.undo())
+        {
+            rearmSceneAutomation();
+            refreshAutomationUi();
+        }
+    };
+    addAndMakeVisible(autoUndoButton);
+
+    autoRedoButton.setButtonText("Redo");
+    autoRedoButton.onClick = [this]
+    {
+        if (sceneAutomationDoc.redo())
+        {
+            rearmSceneAutomation();
+            refreshAutomationUi();
+        }
+    };
+    addAndMakeVisible(autoRedoButton);
+
+    autoSaveButton.setButtonText("Guardar");
+    autoSaveButton.onClick = [this]
+    {
+        if (currentSong.has_value() && omnitabs::SceneAutomationDocument::saveForSong(appPaths, sceneAutomationDoc))
+            updateStatus("Automatización de escenas guardada.");
+        else
+            updateStatus("No se pudo guardar la automatización (carga una canción primero).");
+    };
+    addAndMakeVisible(autoSaveButton);
+
+    autoCueSelectBox.setTextWhenNothingSelected("Sin cues programados");
+    addAndMakeVisible(autoCueSelectBox);
+
+    autoCueListPreview.setMultiLine(true);
+    autoCueListPreview.setReadOnly(true);
+    autoCueListPreview.setFont(ds::monoFont(10.5f));
+    autoCueListPreview.setColour(juce::TextEditor::backgroundColourId, ds::color::kBgPanel);
+    addAndMakeVisible(autoCueListPreview);
 
     // Bottom transport bar
     playPauseButton.setButtonText("Play");
@@ -1319,6 +1537,8 @@ void OmniTabsComponent::handleWebEvent(const juce::var& payload)
         const auto snap = transport.getSnapshot();
         timeReadoutLabel.setText(formatTimeMs(snap.mediaTimeMs) + " | Compas " + juce::String(snap.currentBarIndex + 1),
                                  juce::dontSendNotification);
+        evaluateSceneAutomation(snap.sessionGeneration, snap.mediaTimeMs,
+                                snap.state == omnitabs::TransportState::playing, snap.playbackSpeed);
     }
     else if (type == "stateChanged")
     {
@@ -1383,6 +1603,8 @@ void OmniTabsComponent::handleWebEvent(const juce::var& payload)
             const auto snap = transport.getSnapshot();
             timeReadoutLabel.setText(formatTimeMs(snap.mediaTimeMs) + " | Compas " + juce::String(snap.currentBarIndex + 1),
                                      juce::dontSendNotification);
+            evaluateSceneAutomation(snap.sessionGeneration, snap.mediaTimeMs,
+                                    snap.state == omnitabs::TransportState::playing, snap.playbackSpeed);
         }
     }
     else if (type == "songsterrConverted")
@@ -1434,6 +1656,7 @@ void OmniTabsComponent::timerCallback()
                 const auto updated = transport.getSnapshot();
                 timeReadoutLabel.setText(formatTimeMs(updated.mediaTimeMs) + " | Compas " + juce::String(updated.currentBarIndex + 1),
                                          juce::dontSendNotification);
+                evaluateSceneAutomation(updated.sessionGeneration, updated.mediaTimeMs, bt.playing, updated.playbackSpeed);
             }
             playPauseButton.setButtonText(bt.playing ? "Pausa" : "Play");
         }
@@ -1449,6 +1672,10 @@ void OmniTabsComponent::setRightPanelTab(RightPanelTab tab)
         tab == RightPanelTab::soundfont ? ds::color::kSelection : ds::color::kBgElevated);
     rightTabSyncBtn.setColour(juce::TextButton::buttonColourId,
         tab == RightPanelTab::sync ? ds::color::kSelection : ds::color::kBgElevated);
+    rightTabAutoBtn.setColour(juce::TextButton::buttonColourId,
+        tab == RightPanelTab::automation ? ds::color::kSelection : ds::color::kBgElevated);
+    if (tab == RightPanelTab::automation)
+        refreshAutomationUi();
     resized();
 }
 
@@ -1639,6 +1866,140 @@ void OmniTabsComponent::refreshSceneAssociations()
             selectedId = id;
     }
     linkedSceneBox.setSelectedId(selectedId, juce::dontSendNotification);
+
+    autoCueSceneBox.clear(juce::dontSendNotification);
+    for (size_t i = 0; i < cachedScenes.size(); ++i)
+        autoCueSceneBox.addItem(cachedScenes[i].name, static_cast<int>(i) + 1);
+    if (!cachedScenes.empty() && autoCueSceneBox.getSelectedId() == 0)
+        autoCueSceneBox.setSelectedId(1, juce::dontSendNotification);
+}
+
+void OmniTabsComponent::notifyManualSceneOverride(const juce::String& sceneId)
+{
+    if (sceneAutomationEngine.isAutomationActive())
+    {
+        sceneAutomationEngine.notifyManualSceneChange(sceneId);
+        autoOverrideBox.setSelectedId(2, juce::dontSendNotification);
+        refreshAutomationUi();
+    }
+}
+
+void OmniTabsComponent::rearmSceneAutomation()
+{
+    const auto snap = transport.getSnapshot();
+    sceneAutomationDoc.recomputeDerivedTimes(activeSyncMap);
+    sceneAutomationEngine.armSession(snap.sessionGeneration, snap.mode, sceneAutomationDoc, activeSyncMap, &sceneManager);
+}
+
+void OmniTabsComponent::executeSceneCue(const omnitabs::SceneCue& cue, const omnitabs::PreloadedScenePayload* preloaded)
+{
+    if (cue.actionType == omnitabs::SceneCueActionType::manualReminder)
+    {
+        updateStatus(juce::String::fromUTF8("Recordatorio de escena -> «")
+                     + (cue.label.isNotEmpty() ? cue.label : cue.sceneNameHint) + "»");
+        return;
+    }
+
+    if (cue.actionType == omnitabs::SceneCueActionType::midiProgramOrCc)
+    {
+        bool ok = false;
+        if (cue.midiProgram >= 0)
+            ok = audioEngine.enqueueAutomationMidiMessage(juce::MidiMessage::programChange(cue.midiChannel, cue.midiProgram));
+        if (cue.midiCcNumber >= 0)
+            ok = audioEngine.enqueueAutomationMidiMessage(juce::MidiMessage::controllerEvent(cue.midiChannel, cue.midiCcNumber, cue.midiCcValue)) || ok;
+
+        const bool tripped = sceneAutomationEngine.recordExecutionOutcome(ok, ok ? juce::String() : "Cola MIDI llena");
+        if (tripped)
+            autoEnableToggle.setToggleState(false, juce::dontSendNotification);
+        updateStatus(ok ? ("Cue MIDI enviado -> " + cue.label) : "Cue MIDI omitido (cola llena).");
+        return;
+    }
+
+    // Snapshot VST3 off-RT via single MainComponent host + RecoveryJournal
+    juce::String err;
+    const bool ok = (onAutomatedSceneLoadRequested != nullptr)
+                        ? onAutomatedSceneLoadRequested(cue.sceneId, preloaded, err)
+                        : false;
+    const bool tripped = sceneAutomationEngine.recordExecutionOutcome(ok, err);
+    if (tripped)
+    {
+        autoEnableToggle.setToggleState(false, juce::dontSendNotification);
+        updateStatus(juce::String::fromUTF8("Automatización desactivada tras fallos repetidos: ") + err);
+    }
+    else if (!ok)
+    {
+        updateStatus(juce::String::fromUTF8("Cue omitido (sin bloquear transporte): ") + err);
+    }
+    else
+    {
+        updateStatus(juce::String::fromUTF8("Escena automatizada -> «")
+                     + (cue.label.isNotEmpty() ? cue.label : cue.sceneNameHint) + "»");
+    }
+}
+
+void OmniTabsComponent::evaluateSceneAutomation(uint64_t generation,
+                                                double mediaTimeMs,
+                                                bool isPlaying,
+                                                double playbackSpeed)
+{
+    if (!sceneAutomationEngine.isAutomationActive())
+        return;
+
+    const auto eval = sceneAutomationEngine.evaluateAtTime(generation, mediaTimeMs, isPlaying, playbackSpeed);
+    if (eval.triggered)
+    {
+        executeSceneCue(eval.cue, eval.hasPreloadedScene ? &eval.preloadedScene : nullptr);
+        if (activeRightTab == RightPanelTab::automation)
+            refreshAutomationUi();
+    }
+    else if (eval.statusNotice.isNotEmpty() && activeRightTab == RightPanelTab::automation)
+    {
+        refreshAutomationUi();
+    }
+}
+
+void OmniTabsComponent::refreshAutomationUi()
+{
+    const auto& cfg = sceneAutomationDoc.getConfig();
+    const auto snap = transport.getSnapshot();
+
+    autoEnableToggle.setToggleState(cfg.automationEnabled && !sceneAutomationEngine.isCircuitBreakerTripped(), juce::dontSendNotification);
+    autoSeekPolicyBox.setSelectedId(cfg.seekPolicy == omnitabs::SceneSeekPolicy::keepManual ? 2 : 1, juce::dontSendNotification);
+
+    juce::String banner = omnitabs::SceneAutomationEngine::getBackendPrecisionSummary(snap.mode);
+    if (const auto next = sceneAutomationEngine.getNextUpcomingCue(snap.mediaTimeMs))
+    {
+        banner += "\nSiguiente: " + (next->label.isNotEmpty() ? next->label : next->sceneNameHint)
+                + " (Compás " + juce::String(next->barIndex + 1) + ", oc." + juce::String(next->barOccurrence + 1) + ")";
+    }
+    if (currentSong.has_value() && sceneAutomationDoc.hasRevisionMismatch(currentSong->scoreSha256Hex))
+        banner += "\nAVISO: revisión de partitura distinta a la guardada.";
+    if (sceneAutomationDoc.hasSyncMapMismatch(activeSyncMap.mediaSourceKey))
+        banner += "\nAVISO: SyncMap distinto al guardado.";
+    if (sceneAutomationEngine.getMissingPreloadedSceneCount() > 0)
+        banner += "\nAVISO: " + juce::String(sceneAutomationEngine.getMissingPreloadedSceneCount()) + " escena(s) faltante(s).";
+    if (sceneAutomationEngine.isCircuitBreakerTripped())
+        banner += "\nPROTECCIÓN: desactivada tras fallos consecutivos.";
+    autoStatusBanner.setText(banner, juce::dontSendNotification);
+
+    const int prevSel = autoCueSelectBox.getSelectedItemIndex();
+    autoCueSelectBox.clear(juce::dontSendNotification);
+    juce::String preview;
+    for (size_t i = 0; i < cfg.cues.size(); ++i)
+    {
+        const auto& c = cfg.cues[i];
+        const auto title = "C" + juce::String(c.barIndex + 1) + "." + juce::String(static_cast<int>(std::round(c.barPosition * 4.0)) + 1)
+                         + " (oc" + juce::String(c.barOccurrence + 1) + ") -> "
+                         + (c.label.isNotEmpty() ? c.label : c.sceneNameHint);
+        autoCueSelectBox.addItem(title, static_cast<int>(i) + 1);
+        preview += title + " [" + omnitabs::SceneAutomationDocument::actionTypeToString(c.actionType)
+                + ", " + formatTimeMs(c.derivedTimeMs) + "]\n";
+    }
+    if (!cfg.cues.empty())
+        autoCueSelectBox.setSelectedItemIndex(std::clamp(prevSel, 0, static_cast<int>(cfg.cues.size()) - 1), juce::dontSendNotification);
+    if (preview.isEmpty())
+        preview = juce::String::fromUTF8("Sin cues programados.\nElige escena y pulsa '+ En compás'.\nLa automatización es opt-in y nunca altera la partitura original.");
+    autoCueListPreview.setText(preview, juce::dontSendNotification);
 }
 
 void OmniTabsComponent::loadSongEntry(const omnitabs::SongLibraryEntry& entry)
@@ -1678,6 +2039,20 @@ void OmniTabsComponent::loadSongEntry(const omnitabs::SongLibraryEntry& entry)
     leadInSlider.setValue(activeSyncMap.leadInOffsetMs, juce::dontSendNotification);
     refreshSyncPointsLabel();
     refreshSceneAssociations();
+
+    // Load per-song Scene Automation (opt-in; never auto-loads scene on open unless explicitly preferred)
+    omnitabs::SceneAutomationDocument loadedAuto;
+    if (omnitabs::SceneAutomationDocument::loadForSong(appPaths, entry.id, loadedAuto))
+        sceneAutomationDoc = std::move(loadedAuto);
+    else
+        sceneAutomationDoc.resetForSong(entry.id, entry.scoreSha256Hex, activeSyncMap.mediaSourceKey);
+    rearmSceneAutomation();
+    refreshAutomationUi();
+    if (sceneAutomationDoc.getConfig().autoLoadInitialSceneOnOpen
+        && entry.linkedSceneId.isNotEmpty() && onLoadSceneRequested)
+    {
+        onLoadSceneRequested(entry.linkedSceneId);
+    }
 
     if (entry.linkedYouTubeVideoId.isNotEmpty())
         youtubeUrlBox.setText(entry.linkedYouTubeVideoId, juce::dontSendNotification);
@@ -2154,6 +2529,8 @@ void OmniTabsComponent::setClockMode(omnitabs::SyncClockMode mode)
     }
 
     evalJs("window.OmniTabsBridge && window.OmniTabsBridge.setMode(" + jsQuoted(modeStr) + ");");
+    rearmSceneAutomation();
+    refreshAutomationUi();
 }
 
 void OmniTabsComponent::togglePlayPause()
@@ -2186,6 +2563,7 @@ void OmniTabsComponent::stopPlayback()
     evalJs("window.OmniTabsBridge && window.OmniTabsBridge.stop();");
     transport.setState(omnitabs::TransportState::stopped);
     playPauseButton.setButtonText("Play");
+    rearmSceneAutomation();
 }
 
 void OmniTabsComponent::applyLoopToEngine()
@@ -2522,10 +2900,12 @@ void OmniTabsComponent::resized()
     const bool showMixer = rightVisible && activeRightTab == RightPanelTab::mixer;
     const bool showSound = rightVisible && activeRightTab == RightPanelTab::soundfont;
     const bool showSync  = rightVisible && activeRightTab == RightPanelTab::sync;
+    const bool showAuto  = rightVisible && activeRightTab == RightPanelTab::automation;
 
     rightTabMixerBtn.setVisible(rightVisible);
     rightTabSoundBtn.setVisible(rightVisible);
     rightTabSyncBtn.setVisible(rightVisible);
+    rightTabAutoBtn.setVisible(rightVisible);
 
     for (auto* c : std::initializer_list<juce::Component*>{
              &mixerModeBanner, &masterSynthVolLabel, &masterSynthVolSlider,
@@ -2544,14 +2924,23 @@ void OmniTabsComponent::resized()
              &syncPointsPreview, &rigAssocHeaderLabel, &linkedSceneBox, &loadLinkedSceneButton })
         c->setVisible(showSync);
 
+    for (auto* c : std::initializer_list<juce::Component*>{
+             &autoHeaderLabel, &autoEnableToggle, &autoPanicOffButton, &autoOverrideBox,
+             &autoSeekPolicyBox, &autoStatusBanner, &autoCueSceneBox, &autoCueActionBox,
+             &autoPreRollLabel, &autoPreRollSlider, &autoAddCueButton, &autoTestCueButton,
+             &autoDupCueButton, &autoDelCueButton, &autoUndoButton, &autoRedoButton,
+             &autoSaveButton, &autoCueSelectBox, &autoCueListPreview })
+        c->setVisible(showAuto);
+
     if (rightVisible)
     {
         auto rightBar = area.removeFromRight(302).reduced(8, 6);
         auto tabRow = rightBar.removeFromTop(26);
-        const int tw = (tabRow.getWidth() - 6) / 3;
+        const int tw = (tabRow.getWidth() - 9) / 4;
         rightTabMixerBtn.setBounds(tabRow.removeFromLeft(tw)); tabRow.removeFromLeft(3);
         rightTabSoundBtn.setBounds(tabRow.removeFromLeft(tw)); tabRow.removeFromLeft(3);
-        rightTabSyncBtn.setBounds(tabRow);
+        rightTabSyncBtn.setBounds(tabRow.removeFromLeft(tw));  tabRow.removeFromLeft(3);
+        rightTabAutoBtn.setBounds(tabRow);
         rightBar.removeFromTop(8);
 
         if (showMixer)
@@ -2641,6 +3030,49 @@ void OmniTabsComponent::resized()
             leadInSlider.setBounds(leadRow);
             rightBar.removeFromTop(6);
             syncPointsPreview.setBounds(rightBar);
+        }
+        else if (showAuto)
+        {
+            autoHeaderLabel.setBounds(rightBar.removeFromTop(18));
+            rightBar.removeFromTop(4);
+            auto topRow = rightBar.removeFromTop(24);
+            autoEnableToggle.setBounds(topRow.removeFromLeft(110));
+            topRow.removeFromLeft(6);
+            autoPanicOffButton.setBounds(topRow);
+            rightBar.removeFromTop(4);
+            autoOverrideBox.setBounds(rightBar.removeFromTop(24));
+            rightBar.removeFromTop(4);
+            autoSeekPolicyBox.setBounds(rightBar.removeFromTop(24));
+            rightBar.removeFromTop(4);
+            autoStatusBanner.setBounds(rightBar.removeFromTop(52));
+            rightBar.removeFromTop(6);
+            autoCueSceneBox.setBounds(rightBar.removeFromTop(24));
+            rightBar.removeFromTop(4);
+            autoCueActionBox.setBounds(rightBar.removeFromTop(24));
+            rightBar.removeFromTop(4);
+            auto preRow = rightBar.removeFromTop(22);
+            autoPreRollLabel.setBounds(preRow.removeFromLeft(74));
+            autoPreRollSlider.setBounds(preRow);
+            rightBar.removeFromTop(6);
+            auto actRow1 = rightBar.removeFromTop(24);
+            autoAddCueButton.setBounds(actRow1.removeFromLeft(96));
+            actRow1.removeFromLeft(4);
+            autoTestCueButton.setBounds(actRow1.removeFromLeft(64));
+            actRow1.removeFromLeft(4);
+            autoDupCueButton.setBounds(actRow1);
+            rightBar.removeFromTop(4);
+            auto actRow2 = rightBar.removeFromTop(24);
+            autoDelCueButton.setBounds(actRow2.removeFromLeft(64));
+            actRow2.removeFromLeft(4);
+            autoUndoButton.setBounds(actRow2.removeFromLeft(58));
+            actRow2.removeFromLeft(4);
+            autoRedoButton.setBounds(actRow2.removeFromLeft(58));
+            actRow2.removeFromLeft(4);
+            autoSaveButton.setBounds(actRow2);
+            rightBar.removeFromTop(6);
+            autoCueSelectBox.setBounds(rightBar.removeFromTop(24));
+            rightBar.removeFromTop(4);
+            autoCueListPreview.setBounds(rightBar);
         }
     }
 

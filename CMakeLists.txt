@@ -137,6 +137,8 @@ add_library(omnitube_core STATIC
     src/omnitabs/SongsterrHttpClient.cpp
     src/omnitabs/SongsterrClient.h
     src/omnitabs/SongsterrClient.cpp
+    src/omnitabs/SceneAutomation.h
+    src/omnitabs/SceneAutomation.cpp
     src/audio/AudioEngine.h
     src/audio/AudioEngine.cpp
     third_party/pitch-detector-tuner/PitchDetector.h

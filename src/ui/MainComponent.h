@@ -82,6 +82,9 @@ private:
     void closePluginEditorWindow();
     void handleSaveSoundAsScene();
     void handleLoadSceneById(const juce::String& sceneId);
+    bool handleAutomatedSceneLoadById(const juce::String& sceneId,
+                                      const omnitabs::PreloadedScenePayload* preloaded,
+                                      juce::String& outError);
     void handleRestoreLastValidated();
     void handleLaunchStandalone();
     void handleReclaimAudio();

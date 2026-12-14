@@ -397,6 +397,11 @@ MainComponent::MainComponent(const AppPaths& paths,
     {
         handleLoadSceneById(sceneId);
     };
+    omniTabsComponent.onAutomatedSceneLoadRequested =
+        [this](const juce::String& sceneId, const omnitabs::PreloadedScenePayload* preloaded, juce::String& outError) -> bool
+    {
+        return handleAutomatedSceneLoadById(sceneId, preloaded, outError);
+    };
 
     dashboardComponent.onOpenAudioSettingsRequested = [this] { openAudioSettingsDialog(); };
     dashboardComponent.onOpenRigTabRequested = [this] { selectModule(kModRig); };
@@ -829,7 +834,60 @@ void MainComponent::handleLoadSceneById(const juce::String& sceneId)
 
     rigStatusMessage = "Escena '" + rec.name + "' restaurada (" + juce::String(static_cast<int>(stateBytes.getSize()))
                      + (versionMismatch ? " bytes — aviso: cambio de version de plugin)." : " bytes).");
+    omniTabsComponent.notifyManualSceneOverride(rec.sceneId);
     updateControlStates();
+}
+
+bool MainComponent::handleAutomatedSceneLoadById(const juce::String& sceneId,
+                                                 const omnitabs::PreloadedScenePayload* preloaded,
+                                                 juce::String& outError)
+{
+    SceneRecord rec;
+    juce::MemoryBlock stateBytes;
+
+    if (preloaded != nullptr && preloaded->valid)
+    {
+        rec = preloaded->record;
+        stateBytes = preloaded->opaqueState;
+    }
+    else if (!sceneManager.loadScene(sceneId, rec, stateBytes, outError))
+    {
+        rigStatusMessage = "Automatización: escena no disponible (" + outError + ").";
+        updateControlStates();
+        return false;
+    }
+
+    if (!audioEngine.isPluginLoaded())
+    {
+        outError = "AmpliTube VST3 no está cargado; automatización omitida sin bloquear transporte.";
+        rigStatusMessage = "Automatización: " + outError;
+        updateControlStates();
+        return false;
+    }
+
+    const float safeOutGain = omnitabs::SceneAutomationEngine::clampSafeAutomatedOutputGain(rec.outputGainLinear);
+    (void) recoveryJournal.beginCandidateAttempt(rec.sceneId, rec.pluginId, rec.pluginVersion, "automatedScene");
+    if (!audioEngine.restoreAutomatedSceneState(stateBytes, rec.inputGainLinear, safeOutGain, outError))
+    {
+        (void) recoveryJournal.recordAttemptFailure(outError);
+        rigStatusMessage = "Automatización: error restaurando '" + rec.name + "': " + outError;
+        updateControlStates();
+        return false;
+    }
+
+    inputGainKnob.setValue(rec.inputGainLinear, juce::dontSendNotification);
+    outputGainKnob.setValue(safeOutGain, juce::dontSendNotification);
+
+    (void) recoveryJournal.updateAttemptStage("stabilizing");
+    awaitingPluginValidation = true;
+    pendingValidationSceneId = rec.sceneId;
+    activeSceneId = rec.sceneId;
+    activeSceneName = rec.name;
+    refreshRigSceneSelector();
+
+    rigStatusMessage = "Automatización -> '" + rec.name + "' aplicada (" + juce::String(static_cast<int>(stateBytes.getSize())) + " bytes).";
+    updateControlStates();
+    return true;
 }
 
 void MainComponent::handleRestoreLastValidated()

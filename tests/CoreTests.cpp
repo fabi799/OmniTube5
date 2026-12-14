@@ -21,6 +21,7 @@
 #include "updater/UpdateManager.h"
 #include "omnitabs/LocalAudioAligner.h"
 #include "omnitabs/BulkLibraryImporter.h"
+#include "omnitabs/SceneAutomation.h"
 #include "omnitabs/ScoreImporter.h"
 #include "omnitabs/SongLibrary.h"
 #include "omnitabs/SongsterrClient.h"
@@ -3498,9 +3499,396 @@ public:
     }
 };
 
+class SceneAutomationModelAndPersistenceTests final : public juce::UnitTest
+{
+public:
+    SceneAutomationModelAndPersistenceTests() : juce::UnitTest("SceneAutomationModelAndPersistenceTests", "OmniTabs") {}
+
+    void runTest() override
+    {
+        beginTest("Opt-in defaults, CRUD, barOccurrence ordering, Undo/Redo, and atomic JSON roundtrip");
+        {
+            ScopedTempDir tmp;
+            AppPaths paths(tmp.get());
+
+            omnitabs::SceneAutomationDocument doc;
+            doc.resetForSong("song_auto_1", "rev_sha_A", "local:track_A");
+            expect(!doc.getConfig().automationEnabled);
+            expect(!doc.getConfig().autoLoadInitialSceneOnOpen);
+            expect(doc.getConfig().seekPolicy == omnitabs::SceneSeekPolicy::restoreLastPriorCue);
+
+            // Insert out-of-order cues including two occurrences of bar 4 (repeat pass 0 and repeat pass 1)
+            omnitabs::SceneCue cRepeat;
+            cRepeat.barIndex = 4;
+            cRepeat.barPosition = 0.0;
+            cRepeat.barOccurrence = 1;
+            cRepeat.sceneId = "scene_solo";
+            cRepeat.sceneNameHint = "Solo Lead";
+            cRepeat.label = "Solo (2a vuelta)";
+            const auto idRepeat = doc.upsertCue(cRepeat);
+
+            omnitabs::SceneCue cIntro;
+            cIntro.barIndex = 0;
+            cIntro.barPosition = 0.0;
+            cIntro.barOccurrence = 0;
+            cIntro.sceneId = "scene_clean";
+            cIntro.sceneNameHint = "Clean";
+            cIntro.label = "Intro Clean";
+            const auto idIntro = doc.upsertCue(cIntro);
+
+            omnitabs::SceneCue cVerse;
+            cVerse.barIndex = 4;
+            cVerse.barPosition = 0.0;
+            cVerse.barOccurrence = 0;
+            cVerse.sceneId = "scene_crunch";
+            cVerse.sceneNameHint = "Crunch";
+            cVerse.label = "Verse (1a vuelta)";
+            (void) doc.upsertCue(cVerse);
+
+            expectEquals(static_cast<int>(doc.getConfig().cues.size()), 3);
+            expect(doc.getConfig().cues[0].id == idIntro);
+            expectEquals(doc.getConfig().cues[1].barIndex, 4);
+            expectEquals(doc.getConfig().cues[1].barOccurrence, 0);
+            expect(doc.getConfig().cues[2].id == idRepeat);
+            expectEquals(doc.getConfig().cues[2].barOccurrence, 1);
+
+            // Recompute derived times from a SyncMap with tempo change + repeat occurrences
+            omnitabs::SyncMap map;
+            map.songId = "song_auto_1";
+            map.mediaSourceKey = "local:track_A";
+            map.defaultTempoBpm = 120.0; // 2000 ms per 4/4 bar
+            expect(map.upsertPoint({ 0, 0.0, 0, 0.0, omnitabs::SyncPointSource::manual, 1.0 }));
+            expect(map.upsertPoint({ 4, 0.0, 0, 8000.0, omnitabs::SyncPointSource::manual, 1.0 }));
+            expect(map.upsertPoint({ 8, 0.0, 0, 14000.0, omnitabs::SyncPointSource::manual, 1.0 })); // faster tempo
+            doc.recomputeDerivedTimes(map, 8);
+            expectWithinAbsoluteError(doc.getConfig().cues[0].derivedTimeMs, 0.0, 1.0);
+            expectWithinAbsoluteError(doc.getConfig().cues[1].derivedTimeMs, 8000.0, 1.0);
+            expect(doc.getConfig().cues[2].derivedTimeMs > doc.getConfig().cues[1].derivedTimeMs + 1000.0);
+
+            // Duplicate + Undo/Redo
+            const auto dupId = doc.duplicateCueById(idIntro, 2);
+            expect(dupId.isNotEmpty());
+            expectEquals(static_cast<int>(doc.getConfig().cues.size()), 4);
+            expect(doc.canUndo());
+            expect(doc.undo());
+            expectEquals(static_cast<int>(doc.getConfig().cues.size()), 3);
+            expect(doc.canRedo());
+            expect(doc.redo());
+            expectEquals(static_cast<int>(doc.getConfig().cues.size()), 4);
+            expect(doc.removeCueById(dupId));
+            expectEquals(static_cast<int>(doc.getConfig().cues.size()), 3);
+
+            // Atomic JSON persistence & revision/SyncMap mismatch detection
+            doc.setAutomationEnabled(true);
+            expect(omnitabs::SceneAutomationDocument::saveForSong(paths, doc));
+
+            omnitabs::SceneAutomationDocument loaded;
+            expect(omnitabs::SceneAutomationDocument::loadForSong(paths, "song_auto_1", loaded));
+            expect(loaded.getConfig().automationEnabled);
+            expectEquals(static_cast<int>(loaded.getConfig().cues.size()), 3);
+            expect(!loaded.hasRevisionMismatch("rev_sha_A"));
+            expect(loaded.hasRevisionMismatch("rev_sha_B"));
+            expect(!loaded.hasSyncMapMismatch("local:track_A"));
+            expect(loaded.hasSyncMapMismatch("youtube:xyz12345678"));
+        }
+    }
+};
+
+class SceneAutomationTimingAndPolicyTests final : public juce::UnitTest
+{
+public:
+    SceneAutomationTimingAndPolicyTests() : juce::UnitTest("SceneAutomationTimingAndPolicyTests", "OmniTabs") {}
+
+    void runTest() override
+    {
+        beginTest("Normal playback, zero duplicates, forward/backward seek, A-B loop rearm, speed 50/100/150%, override & circuit breaker");
+        {
+            omnitabs::SyncMap map;
+            map.songId = "song_timing";
+            map.defaultTempoBpm = 120.0; // 2000 ms / bar
+            expect(map.upsertPoint({ 0, 0.0, 0, 0.0, omnitabs::SyncPointSource::manual, 1.0 }));
+            expect(map.upsertPoint({ 4, 0.0, 0, 8000.0, omnitabs::SyncPointSource::manual, 1.0 }));
+            expect(map.upsertPoint({ 8, 0.0, 0, 16000.0, omnitabs::SyncPointSource::manual, 1.0 }));
+
+            omnitabs::SceneAutomationDocument doc;
+            doc.resetForSong("song_timing");
+            doc.setAutomationEnabled(true);
+
+            omnitabs::SceneCue c0; c0.barIndex = 0; c0.sceneId = "sc_intro";  c0.label = "Intro";  c0.preRollMs = 20.0;
+            omnitabs::SceneCue c1; c1.barIndex = 2; c1.sceneId = "sc_verse";  c1.label = "Verse";  c1.preRollMs = 20.0;
+            omnitabs::SceneCue c2; c2.barIndex = 4; c2.sceneId = "sc_chorus"; c2.label = "Chorus"; c2.preRollMs = 20.0;
+            omnitabs::SceneCue c3; c3.barIndex = 6; c3.sceneId = "sc_solo";   c3.label = "Solo";   c3.preRollMs = 20.0;
+            (void) doc.upsertCue(c0);
+            (void) doc.upsertCue(c1);
+            (void) doc.upsertCue(c2);
+            (void) doc.upsertCue(c3);
+
+            omnitabs::SceneAutomationEngine engine;
+            engine.armSession(10, omnitabs::SyncClockMode::localAudioNative, doc, map, nullptr);
+
+            // Stale session generation must be ignored
+            expect(!engine.evaluateAtTime(9, 100.0, true, 1.0).triggered);
+            // Paused transport must not fire
+            expect(!engine.evaluateAtTime(10, 100.0, false, 1.0).triggered);
+
+            // Normal playback at 100% -> fires Intro once, NOT twice on next frame
+            const auto e0 = engine.evaluateAtTime(10, 10.0, true, 1.0);
+            expect(e0.triggered && e0.cue.sceneId == "sc_intro");
+            expect(!engine.evaluateAtTime(10, 40.0, true, 1.0).triggered);
+            expect(!engine.evaluateAtTime(10, 200.0, true, 1.0).triggered);
+
+            // Forward seek jumping from 200 ms directly to 12500 ms (past Verse@4000, Chorus@8000, Solo@12000):
+            // Must NOT cascade-fire Verse & Chorus; must emit ONLY Solo once.
+            const auto eSeekFwd = engine.evaluateAtTime(10, 12500.0, true, 1.0);
+            expect(eSeekFwd.seekRearmed);
+            expect(eSeekFwd.triggered && eSeekFwd.cue.sceneId == "sc_solo");
+            expect(engine.getMetrics().skippedOnSeekCount >= 2);
+
+            // Backward seek / A-B loop wrap back to 3500 ms -> restores Intro, then crossing 4000 ms at 50% & 150% fires Verse again!
+            const auto eLoopBack = engine.evaluateAtTime(10, 3500.0, true, 0.5);
+            expect(eLoopBack.seekRearmed);
+            expect(eLoopBack.triggered && eLoopBack.cue.sceneId == "sc_intro");
+
+            const auto eVerseRe = engine.evaluateAtTime(10, 3990.0, true, 1.5);
+            expect(eVerseRe.triggered && eVerseRe.cue.sceneId == "sc_verse");
+            expect(!engine.evaluateAtTime(10, 4050.0, true, 1.5).triggered);
+
+            // Override lockedUntilReenabled suppresses Chorus at 8000 ms
+            engine.setOverrideMode(omnitabs::SceneOverrideMode::lockedUntilReenabled);
+            for (double t = 4500.0; t <= 8200.0; t += 400.0)
+            {
+                const auto r = engine.evaluateAtTime(10, t, true, 1.0);
+                expect(!r.triggered);
+            }
+
+            // Re-enable normal mode and test circuit breaker after 2 consecutive failures
+            engine.setOverrideMode(omnitabs::SceneOverrideMode::none);
+            expect(!engine.recordExecutionOutcome(false, "Missing scene 1"));
+            expect(engine.isAutomationActive());
+            expect(engine.recordExecutionOutcome(false, "Missing scene 2"));
+            expect(engine.isCircuitBreakerTripped());
+            expect(!engine.isAutomationActive());
+        }
+    }
+};
+
+class SceneAutomationVst3AndMidiSafetyTests final : public juce::UnitTest
+{
+public:
+    SceneAutomationVst3AndMidiSafetyTests() : juce::UnitTest("SceneAutomationVst3AndMidiSafetyTests", "OmniTabs") {}
+
+    void runTest() override
+    {
+        class MidiAndStateTestPlugin final : public juce::AudioPluginInstance
+        {
+        public:
+            MidiAndStateTestPlugin()
+                : AudioPluginInstance(BusesProperties()
+                    .withInput("Input", juce::AudioChannelSet::mono(), true)
+                    .withOutput("Output", juce::AudioChannelSet::stereo(), true)) {}
+
+            const juce::String getName() const override { return "MidiAndStateTestPlugin"; }
+            void prepareToPlay(double, int) override {}
+            void releaseResources() override {}
+            double getTailLengthSeconds() const override { return 0.0; }
+            bool acceptsMidi() const override { return true; }
+            bool producesMidi() const override { return false; }
+            juce::AudioProcessorEditor* createEditor() override { return nullptr; }
+            bool hasEditor() const override { return false; }
+            int getNumPrograms() override { return 1; }
+            int getCurrentProgram() override { return 0; }
+            void setCurrentProgram(int) override {}
+            const juce::String getProgramName(int) override { return "Default"; }
+            void changeProgramName(int, const juce::String&) override {}
+
+            void processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midiMessages) override
+            {
+                for (const auto meta : midiMessages)
+                {
+                    const auto msg = meta.getMessage();
+                    if (msg.isProgramChange())
+                    {
+                        lastReceivedProgram.store(msg.getProgramChangeNumber(), std::memory_order_relaxed);
+                        receivedMidiEvents.fetch_add(1, std::memory_order_relaxed);
+                    }
+                    else if (msg.isController())
+                    {
+                        receivedMidiEvents.fetch_add(1, std::memory_order_relaxed);
+                    }
+                }
+                const float g = gain.load(std::memory_order_relaxed);
+                for (int ch = 0; ch < buffer.getNumChannels(); ++ch)
+                    buffer.applyGain(ch, 0, buffer.getNumSamples(), g);
+            }
+
+            void getStateInformation(juce::MemoryBlock& destData) override
+            {
+                const float g = gain.load(std::memory_order_relaxed);
+                destData.replaceAll(&g, sizeof(float));
+            }
+
+            void setStateInformation(const void* data, int sizeInBytes) override
+            {
+                if (data != nullptr && sizeInBytes == static_cast<int>(sizeof(float)))
+                {
+                    float g = 1.0f;
+                    std::memcpy(&g, data, sizeof(float));
+                    gain.store(g, std::memory_order_relaxed);
+                    stateRestoreCount.fetch_add(1, std::memory_order_relaxed);
+                }
+            }
+
+            void fillInPluginDescription(juce::PluginDescription& d) const override
+            {
+                d.name = "MidiAndStateTestPlugin";
+                d.pluginFormatName = "VST3";
+                d.version = "1.0.0";
+                d.uniqueId = 0x51A7E002;
+            }
+
+            std::atomic<float> gain { 1.0f };
+            std::atomic<int> lastReceivedProgram { -1 };
+            std::atomic<int> receivedMidiEvents { 0 };
+            std::atomic<int> stateRestoreCount { 0 };
+        };
+
+        beginTest("100 consecutive automated transitions (lock-free MIDI PC/CC + preloaded snapshot), timing metrics & safety guards");
+        {
+            ScopedTempDir tmp;
+            AppPaths paths(tmp.get());
+            SceneManager scenes(paths);
+            AudioEngine engine(paths);
+
+            auto plugin = std::make_unique<MidiAndStateTestPlugin>();
+            auto* rawPlugin = plugin.get();
+            juce::PluginDescription desc;
+            plugin->fillInPluginDescription(desc);
+            expect(engine.loadPluginInstanceForTest(std::move(plugin), desc, 48000.0, 256));
+
+            // Save 2 scenes in SceneManager (scene A gain 0.5x, scene B gain 1.5x with unsafe outputGain=1.8f to test clamp)
+            juce::String err;
+            SceneRecord recA;
+            recA.sceneId = "auto_scene_a";
+            recA.name = "Clean A";
+            recA.inputGainLinear = 1.0f;
+            recA.outputGainLinear = 0.25f;
+            const float gA = 0.5f;
+            juce::MemoryBlock stateA(&gA, sizeof(float));
+            expect(scenes.saveScene(recA, stateA, err));
+
+            SceneRecord recB;
+            recB.sceneId = "auto_scene_b";
+            recB.name = "Lead B";
+            recB.inputGainLinear = 1.0f;
+            recB.outputGainLinear = 1.80f; // Intentionally above safe automated ceiling (0.50f)
+            const float gB = 1.5f;
+            juce::MemoryBlock stateB(&gB, sizeof(float));
+            expect(scenes.saveScene(recB, stateB, err));
+
+            // Build 100 cues (alternating 50 lock-free MIDI PC + 50 preloaded snapshot restores)
+            omnitabs::SyncMap map;
+            map.songId = "song_100";
+            map.defaultTempoBpm = 120.0; // 2000 ms/bar
+            omnitabs::SceneAutomationDocument doc;
+            doc.resetForSong("song_100");
+            doc.setAutomationEnabled(true);
+
+            for (int i = 0; i < 100; ++i)
+            {
+                omnitabs::SceneCue c;
+                c.barIndex = i;
+                c.barPosition = 0.0;
+                c.barOccurrence = 0;
+                c.preRollMs = 0.0;
+                if ((i % 2) == 0)
+                {
+                    c.actionType = omnitabs::SceneCueActionType::midiProgramOrCc;
+                    c.midiChannel = 1;
+                    c.midiProgram = (i / 2) % 128;
+                    c.label = "MIDI_" + juce::String(i);
+                }
+                else
+                {
+                    c.actionType = omnitabs::SceneCueActionType::snapshot;
+                    c.sceneId = ((i / 2) % 2 == 0) ? "auto_scene_a" : "auto_scene_b";
+                    c.label = "SNAP_" + juce::String(i);
+                }
+                (void) doc.upsertCue(std::move(c));
+            }
+
+            omnitabs::SceneAutomationEngine autoEng;
+            autoEng.armSession(1, omnitabs::SyncClockMode::localAudioNative, doc, map, &scenes);
+            expectEquals(autoEng.getMissingPreloadedSceneCount(), 0);
+
+            // Keep emergencyMute ACTIVE during first 10 transitions to verify automation NEVER unmutes it
+            engine.setEmergencyMute(true);
+
+            std::vector<float> di(256, 0.25f);
+            std::vector<float> outL(256, 0.0f);
+            std::vector<float> outR(256, 0.0f);
+
+            int firedTotal = 0;
+            for (int i = 0; i < 100; ++i)
+            {
+                if (i == 10)
+                    engine.setEmergencyMute(false);
+
+                const double targetMs = static_cast<double>(i) * 2000.0 + 2.0; // 2 ms after exact boundary
+                const auto ev = autoEng.evaluateAtTime(1, targetMs, true, 1.0);
+                expect(ev.triggered);
+                ++firedTotal;
+
+                if (ev.cue.actionType == omnitabs::SceneCueActionType::midiProgramOrCc)
+                {
+                    expect(engine.enqueueAutomationMidiMessage(
+                        juce::MidiMessage::programChange(ev.cue.midiChannel, ev.cue.midiProgram)));
+                }
+                else
+                {
+                    expect(ev.hasPreloadedScene && ev.preloadedScene.valid);
+                    const float clampedOut = omnitabs::SceneAutomationEngine::clampSafeAutomatedOutputGain(
+                        ev.preloadedScene.record.outputGainLinear);
+                    expect(clampedOut <= omnitabs::SceneAutomationEngine::kMaxSafeAutomatedOutputGain + 1e-6f);
+                    expect(engine.restoreAutomatedSceneState(
+                        ev.preloadedScene.opaqueState, ev.preloadedScene.record.inputGainLinear, clampedOut, err));
+                }
+
+                if (i < 10)
+                    expect(engine.isEmergencyMuted()); // Safety invariant: automation NEVER disables emergencyMute
+
+                engine.processSyntheticBlockForTest(di.data(), outL.data(), outR.data(), 256);
+                for (int s = 0; s < 256; ++s)
+                {
+                    expect(std::isfinite(outL[static_cast<size_t>(s)]));
+                    expect(std::isfinite(outR[static_cast<size_t>(s)]));
+                    expect(std::abs(outL[static_cast<size_t>(s)]) <= 1.0f);
+                }
+            }
+
+            expectEquals(firedTotal, 100);
+            expectEquals(rawPlugin->receivedMidiEvents.load(), 50);
+            expectEquals(rawPlugin->stateRestoreCount.load(), 50);
+            expectEquals(autoEng.getMetrics().firedCount, 100);
+            expectEquals(autoEng.getMetrics().failureCount, 0);
+
+            const double p50 = autoEng.getMetrics().computePercentileMs(0.50);
+            const double p95 = autoEng.getMetrics().computePercentileMs(0.95);
+            const double maxD = autoEng.getMetrics().computeMaxDeltaMs();
+            std::cout << "  [SceneAutomation 100-Transition Fixture] fired=100 (50 MIDI lock-free + 50 snapshot preloaded)"
+                      << " | deltaMs p50=" << juce::String(p50, 2)
+                      << " p95=" << juce::String(p95, 2)
+                      << " max=" << juce::String(maxD, 2) << "\n";
+            expect(maxD <= 5.0);
+        }
+    }
+};
+
 static OmniTabsSyncNoRegressionTests gOmniTabsSyncNoRegressionTests;
 static OmniTuneV050AuditTests gOmniTuneV050AuditTests;
 static StabilityAndRecoveryV050Tests gStabilityAndRecoveryV050Tests;
 static SongsterrImporterAndVideoPointsTests gSongsterrImporterAndVideoPointsTests;
 static OmniTabsClosureV060Tests gOmniTabsClosureV060Tests;
+static SceneAutomationModelAndPersistenceTests gSceneAutomationModelAndPersistenceTests;
+static SceneAutomationTimingAndPolicyTests gSceneAutomationTimingAndPolicyTests;
+static SceneAutomationVst3AndMidiSafetyTests gSceneAutomationVst3AndMidiSafetyTests;
 } // namespace omnitube::tests
