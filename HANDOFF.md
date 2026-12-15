@@ -2,13 +2,17 @@
 
 - **Fecha de última actualización**: 2026-12-15
 - **Versión base consolidada**: **`0.5.0`** (definida en `VERSION`, `main` y `release/0.5` intactos en `e41d862`)
-- **Rama activa de desarrollo**: **`feat/v0.5-perf-opt`** (`PERF-051` + `RIG-052`: optimización de rendimiento puro + instrumentación RT lock-free + selector de motor VST3 `AmpliTube 5` / `TONEX` y `TONEX Standalone` sobre `5fb7dab` = `v0.5.0 + Songsterr`, sin IA)
+- **Rama activa de desarrollo**: **`feat/v0.5-perf-opt`** (`PERF-051` + `RIG-052` + `OT-17`: optimización de rendimiento puro + instrumentación RT + selector `AmpliTube 5` / `TONEX` + optimización integral de Songsterr sobre `5fb7dab` = `v0.5.0 + Songsterr`, sin IA)
 - **Ramas, etiquetas y punto de recuperación**:
   - Etiqueta Git anotada **`v0.5.0`** y rama de mantenimiento **`release/0.5`** intactas en `origin` (`https://github.com/fabi799/OmniTube5.git`, privado, `e41d862`).
   - Rama experimental de IA archivada en **`exp/ai-v0.7-test`** (`1d5c1b8`, subida a `origin`); entorno local `E:\OmniTube5_AI` (~3 GB) eliminado del SSD a petición del usuario.
   - Rama `pre-redesign-backup` conservada intacta en `dd434c7`.
   - GitHub Release `v0.5.0` publicada (marcada `--prerelease` por pruebas físicas pendientes) con `OmniTube5-0.5.0-win-x64-installer.zip`, `OmniTube5-0.5.0-win-x64-portable.zip`, `SHA256SUMS.txt` y `update-manifest.json`.
 - **Estado global**:
+  - **Optimización y mejora integral de Songsterr (`OT-17`) VERIFIED offline en `feat/v0.5-perf-opt`**:
+    - Descarga paralela acotada (`maxConcurrentDownloads=4`) de pistas + `video-points` con HTTP/2 en WinHTTP, CDN sticky fallback, sesión reutilizable, caché LRU en memoria de búsquedas (16 consultas / 5 min) y progreso en vivo.
+    - Serialización JSON sin doble escape en `buildWebConversionPayloadJson`; mejoras musicales en `assets/omnitabs/vendor/songsterr.js` (automatizaciones de instrumento en el beat exacto, grace notes, brush/arpeggio/pickStroke, tremolo picking, bends sin `points`, balance estéreo y letras).
+    - Fix real de pista inicial en `scoreLoaded` (`OmniTabsBridge.setTrack(pref)`), actualización limpia sin duplicados en `Re-descargar` preservando favoritos/escenas/notas, filas ricas con resumen de instrumentos y afinación (`Drop D`, `Eb Standard`, `7-String`, etc.), filtro `Solo con guitarra`, selector `Pista inicial` e `Importar ID` directo en `SongsterrSearchWindow`.
   - **Selector de motor VST3 `AmpliTube 5` / `TONEX` (`RIG-052`, Opción A) VERIFIED offline/VST3 en `feat/v0.5-perf-opt`**:
     - Descubrimiento solo lectura de `TONEX.vst3` y `TONEX.exe` en `AmpliTubeLocator`, persistencia `preferredRigEngine` en `AppSettings` (retrocompatible con schema v2).
     - Selector `Motor VST3` en el Rig (`AmpliTube 5` / `TONEX`, 1 plugin activo a la vez), cambio en 1 clic, auto-switch automático por escena en `handleLoadSceneById` / `handleRestoreLastValidated` (nunca inyecta estado de un motor en otro), lanzamiento seguro de `TONEX Standalone` y etiquetas `[TONEX]` en Rig/Mis sonidos/Ajustes.
@@ -17,7 +21,7 @@
     - **Reposo UI 30 Hz**: caché de nombres de canales en `AudioEngine` (fuera de RT), dirty-checking de `MUTE`/controles/`compactTunerButton`/`StatusPill`, short-circuit de `OmniTune` en silencio, throttling en `Ajustes` y fast-path de silencio digital (`< -100 dBFS`) en `OmniTuneEngine`.
     - **Instrumentación RT lock-free**: `AudioEngine::getCallbackTimingStats()` (`p50`/`p95`/`p99`/`max`/overruns) visible en `Ajustes -> General y Diagnóstico`.
   - **Compilación Release ASIO (`feat/v0.5-perf-opt`)**: **VERDE (`0` errores, `0` warnings nuevos)**.
-  - **Pruebas automatizadas (`OmniTube5Tests` Release)**: **77/77 suites PASS (`5.57 s`, 0 fallos)** — incluye `CallbackTimingAndPerfV05Tests` (`0` overruns en 64/128/256/512 + soak `20,000` bloques) y `RigEngineSelectionAndTonexTests` (4 sub-suites).
+  - **Pruebas automatizadas (`OmniTube5Tests` Release)**: **81/81 suites PASS (`2.80 s`, 0 fallos)** — incluye `CallbackTimingAndPerfV05Tests`, `RigEngineSelectionAndTonexTests` y `SongsterrOptimizationV05Tests`.
   - **Regresión VST3 real dual (`OmniTube5Vst3Probe.exe`)**:
     - `AmpliTube 5.vst3` v`5.11.0`: **PASS** (`13,752` bytes, `7` muestras latencia, `deltaRMS = 0.00 dB`).
     - `TONEX.vst3` v`2.3.1`: **PASS** (`651` bytes, `3` muestras latencia, `deltaRMS = 0.00 dB`).

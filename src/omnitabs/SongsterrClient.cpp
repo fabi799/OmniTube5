@@ -6,6 +6,7 @@
 #include <chrono>
 #include <cmath>
 #include <iomanip>
+#include <mutex>
 #include <regex>
 #include <sstream>
 #include <thread>
@@ -85,6 +86,165 @@ SongsterrClient::SongsterrClient(ISongsterrHttpClient& httpClient, SongsterrClie
 juce::String SongsterrClient::buildFallbackUrl(int64_t songId)
 {
     return "https://www.songsterr.com/a/wsa/tab-s" + juce::String(songId);
+}
+
+juce::String SongsterrClient::formatTuningLabel(const std::vector<int>& tuning)
+{
+    if (tuning.empty())
+        return {};
+
+    // Songsterr stores tuning high-to-low (e.g. [64, 59, 55, 50, 45, 40] = E4 B3 G3 D3 A2 E2).
+    // Normalize low-to-high for comparison.
+    std::vector<int> lowToHigh = tuning;
+    if (lowToHigh.size() >= 2 && lowToHigh.front() > lowToHigh.back())
+        std::reverse(lowToHigh.begin(), lowToHigh.end());
+
+    struct KnownTuning { const char* name; std::vector<int> midi; };
+    static const KnownTuning kKnown[] = {
+        { "E Standard",           { 40, 45, 50, 55, 59, 64 } },
+        { "Eb Standard",          { 39, 44, 49, 54, 58, 63 } },
+        { "D Standard",           { 38, 43, 48, 53, 57, 62 } },
+        { "C# Standard",          { 37, 42, 47, 52, 56, 61 } },
+        { "C Standard",           { 36, 41, 46, 51, 55, 60 } },
+        { "B Standard",           { 35, 40, 45, 50, 54, 59 } },
+        { "Drop D",               { 38, 45, 50, 55, 59, 64 } },
+        { "Drop C#",              { 37, 44, 49, 54, 58, 63 } },
+        { "Drop C",               { 36, 43, 48, 53, 57, 62 } },
+        { "Drop B",               { 35, 42, 47, 52, 56, 61 } },
+        { "Drop A#",              { 34, 41, 46, 51, 55, 60 } },
+        { "Drop A",               { 33, 40, 45, 50, 54, 59 } },
+        { "Open G",               { 38, 43, 50, 55, 59, 62 } },
+        { "Open D",               { 38, 45, 50, 54, 57, 62 } },
+        { "DADGAD",               { 38, 45, 50, 55, 57, 62 } },
+        { "7-String B Standard",  { 35, 40, 45, 50, 55, 59, 64 } },
+        { "7-String Drop A",      { 33, 40, 45, 50, 55, 59, 64 } },
+        { "7-String Bb Standard", { 34, 39, 44, 49, 54, 58, 63 } },
+        { "8-String F# Standard", { 30, 35, 40, 45, 50, 55, 59, 64 } },
+        { "Bass E Standard",      { 28, 33, 38, 43 } },
+        { "Bass Eb Standard",     { 27, 32, 37, 42 } },
+        { "Bass D Standard",      { 26, 31, 36, 41 } },
+        { "Bass Drop D",          { 26, 33, 38, 43 } },
+        { "Bass Drop C",          { 24, 31, 36, 41 } },
+        { "Bass 5-String B Std",  { 23, 28, 33, 38, 43 } }
+    };
+
+    for (const auto& k : kKnown)
+    {
+        if (k.midi == lowToHigh)
+            return juce::String(k.name);
+    }
+
+    static constexpr const char* kNoteNames[12] = {
+        "C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"
+    };
+    juce::StringArray notes;
+    for (int midi : lowToHigh)
+    {
+        const int pc = ((midi % 12) + 12) % 12;
+        notes.add(kNoteNames[pc]);
+    }
+    return notes.joinIntoString("-");
+}
+
+juce::String SongsterrClient::formatTrackSummaryLine(const std::vector<SongsterrTrackSummary>& tracks)
+{
+    if (tracks.empty())
+        return "0 pistas";
+
+    int guitars = 0;
+    int basses = 0;
+    int drums = 0;
+    int others = 0;
+    juce::String primaryGuitarTuning;
+
+    for (const auto& t : tracks)
+    {
+        const auto lowerInst = t.instrument.toLowerCase();
+        const auto lowerName = t.name.toLowerCase();
+        const bool isBass = (t.instrumentId >= 32 && t.instrumentId <= 39)
+                         || lowerInst.contains("bass") || lowerName.contains("bass");
+        const bool isGuitar = !t.isPercussion && !isBass
+                           && ((t.instrumentId >= 24 && t.instrumentId <= 31)
+                               || lowerInst.contains("guitar") || lowerName.contains("guitar")
+                               || t.tuning.size() >= 6);
+
+        if (t.isPercussion)
+            ++drums;
+        else if (isGuitar)
+        {
+            ++guitars;
+            if (primaryGuitarTuning.isEmpty() && !t.tuning.empty())
+                primaryGuitarTuning = formatTuningLabel(t.tuning);
+        }
+        else if (isBass)
+            ++basses;
+        else
+            ++others;
+    }
+
+    juce::StringArray parts;
+    if (guitars == 1) parts.add("1 Guitarra");
+    else if (guitars > 1) parts.add(juce::String(guitars) + " Guitarras");
+    if (basses == 1) parts.add("Bajo");
+    else if (basses > 1) parts.add(juce::String(basses) + " Bajos");
+    if (drums > 0) parts.add(juce::String::fromUTF8("Batería"));
+    if (others > 0) parts.add(juce::String(others) + " Otros");
+
+    juce::String line = parts.isEmpty()
+        ? (juce::String(static_cast<int>(tracks.size())) + " pistas")
+        : parts.joinIntoString(juce::String::fromUTF8(" · "));
+
+    if (primaryGuitarTuning.isNotEmpty())
+        line += "  |  " + primaryGuitarTuning;
+
+    return line;
+}
+
+int SongsterrClient::pickBestGuitarTrackIndex(const std::vector<SongsterrTrackSummary>& tracks,
+                                              int defaultTrack)
+{
+    if (tracks.empty())
+        return 0;
+
+    auto isGuitarTrack = [](const SongsterrTrackSummary& t) -> bool
+    {
+        if (t.isPercussion)
+            return false;
+        const auto lowerInst = t.instrument.toLowerCase();
+        const auto lowerName = t.name.toLowerCase();
+        const bool isBass = (t.instrumentId >= 32 && t.instrumentId <= 39)
+                         || lowerInst.contains("bass") || lowerName.contains("bass");
+        if (isBass)
+            return false;
+        return (t.instrumentId >= 24 && t.instrumentId <= 31)
+            || lowerInst.contains("guitar") || lowerName.contains("guitar")
+            || t.tuning.size() >= 6;
+    };
+
+    if (defaultTrack >= 0 && defaultTrack < static_cast<int>(tracks.size()))
+    {
+        if (isGuitarTrack(tracks[static_cast<size_t>(defaultTrack)]))
+            return defaultTrack;
+    }
+
+    int bestIdx = -1;
+    int bestViews = -1;
+    for (size_t i = 0; i < tracks.size(); ++i)
+    {
+        if (isGuitarTrack(tracks[i]))
+        {
+            if (bestIdx < 0 || tracks[i].views > bestViews)
+            {
+                bestIdx = static_cast<int>(i);
+                bestViews = tracks[i].views;
+            }
+        }
+    }
+
+    if (bestIdx >= 0)
+        return bestIdx;
+
+    return std::clamp(defaultTrack, 0, static_cast<int>(tracks.size()) - 1);
 }
 
 std::optional<int64_t> SongsterrClient::extractSongIdFromInput(const std::string& input)
@@ -344,7 +504,8 @@ std::vector<SongsterrSearchResult> SongsterrClient::searchSongs(
 }
 
 SongsterrFetchResult SongsterrClient::fetchSongBundle(int64_t songId,
-                                                      const std::atomic<bool>* cancelFlag)
+                                                      const std::atomic<bool>* cancelFlag,
+                                                      const SongsterrProgressCallback& onProgress)
 {
     SongsterrFetchResult out;
     out.songId = songId;
@@ -366,6 +527,9 @@ SongsterrFetchResult SongsterrClient::fetchSongBundle(int64_t songId,
     }
 
     const std::string externalId = std::to_string(songId);
+
+    if (onProgress)
+        onProgress(0, 2, juce::String::fromUTF8("Descargando metadatos de Songsterr..."));
 
     // 1. GET https://www.songsterr.com/api/meta/{songId}
     const std::string metaUrl = "https://www.songsterr.com/api/meta/" + externalId;
@@ -444,66 +608,155 @@ SongsterrFetchResult SongsterrClient::fetchSongBundle(int64_t songId,
 
     const std::string revStr = out.revisionId.toStdString();
     const std::string imgStr = out.imageHash.toStdString();
+    const size_t numTracks = out.tracks.size();
+    const int totalSteps = static_cast<int>(numTracks) + 2; // meta + N tracks + video-points
 
-    // 2. GET CloudFront track JSONs (primary CDN with fallback CDN on 403/404)
-    out.rawTrackJsons.reserve(out.tracks.size());
-    for (size_t i = 0; i < out.tracks.size(); ++i)
+    out.rawTrackJsons.resize(numTracks);
+
+    std::atomic<int> completedSteps { 1 };
+    std::atomic<bool> preferFallbackCdn { false };
+    std::atomic<bool> abortFlag { false };
+    std::atomic<bool> anyCancelled { false };
+    std::mutex errAndProgressMutex;
+    juce::String firstErrorCode;
+    juce::String firstErrorMessage;
+
+    auto reportProgress = [&](const juce::String& stage)
     {
-        if (isCancelled(cancelFlag))
-        {
-            out.cancelled = true;
-            out.errorCode = "CANCELLED";
-            out.errorMessage = juce::String::fromUTF8("Descarga cancelada.");
-            return out;
-        }
+        if (!onProgress)
+            return;
+        const int done = completedSteps.load(std::memory_order_relaxed);
+        std::lock_guard<std::mutex> lock(errAndProgressMutex);
+        onProgress(done, totalSteps, stage);
+    };
 
-        const std::string primaryUrl = "https://dqsljvtekg760.cloudfront.net/" + externalId + "/"
-                                       + revStr + "/" + imgStr + "/" + std::to_string(i) + ".json";
-        auto trResp = getWithRetry(primaryUrl, false, cancelFlag);
+    reportProgress(juce::String::fromUTF8("Descargando pistas (0/") + juce::String(static_cast<int>(numTracks)) + ")...");
 
-        if (trResp.error == "CANCELLED" || isCancelled(cancelFlag))
-        {
-            out.cancelled = true;
-            out.errorCode = "CANCELLED";
-            out.errorMessage = juce::String::fromUTF8("Descarga cancelada.");
-            return out;
-        }
+    // 2. Bounded parallel download of all tracks + best-effort /api/video-points (with sticky CDN fallback)
+    const size_t totalJobs = numTracks + 1; // [0..numTracks-1] = tracks, [numTracks] = video-points
+    std::atomic<size_t> nextJob { 0 };
 
-        if (!trResp.ok() && (trResp.statusCode == 403 || trResp.statusCode == 404))
+    auto runWorker = [&]()
+    {
+        while (true)
         {
+            if (isCancelled(cancelFlag) || abortFlag.load(std::memory_order_relaxed))
+            {
+                if (isCancelled(cancelFlag))
+                    anyCancelled.store(true, std::memory_order_relaxed);
+                break;
+            }
+
+            const size_t jobIdx = nextJob.fetch_add(1, std::memory_order_relaxed);
+            if (jobIdx >= totalJobs)
+                break;
+
+            if (jobIdx == numTracks)
+            {
+                // Best-effort GET /api/video-points/{songId}/{revisionId}/list
+                const std::string vpUrl = "https://www.songsterr.com/api/video-points/" + externalId + "/" + revStr + "/list";
+                const auto vpResp = getWithRetry(vpUrl, false, cancelFlag);
+                if (vpResp.ok() && !vpResp.body.empty())
+                {
+                    std::lock_guard<std::mutex> lock(errAndProgressMutex);
+                    out.videoPointsJson = vpResp.body;
+                }
+                completedSteps.fetch_add(1, std::memory_order_relaxed);
+                reportProgress(juce::String::fromUTF8("Sincronización YouTube comprobada..."));
+                continue;
+            }
+
+            const std::string primaryUrl = "https://dqsljvtekg760.cloudfront.net/" + externalId + "/"
+                                           + revStr + "/" + imgStr + "/" + std::to_string(jobIdx) + ".json";
             const std::string fallbackCdnUrl = "https://d3d3l6a6rcgkaf.cloudfront.net/" + externalId + "/"
-                                               + revStr + "/" + imgStr + "/" + std::to_string(i) + ".json";
-            trResp = getWithRetry(fallbackCdnUrl, false, cancelFlag);
-        }
+                                               + revStr + "/" + imgStr + "/" + std::to_string(jobIdx) + ".json";
 
-        if (trResp.error == "CANCELLED" || isCancelled(cancelFlag))
+            const bool startWithFallback = preferFallbackCdn.load(std::memory_order_relaxed);
+            const std::string& firstUrl = startWithFallback ? fallbackCdnUrl : primaryUrl;
+            const std::string& secondUrl = startWithFallback ? primaryUrl : fallbackCdnUrl;
+
+            auto trResp = getWithRetry(firstUrl, false, cancelFlag);
+            if (trResp.error == "CANCELLED" || isCancelled(cancelFlag))
+            {
+                anyCancelled.store(true, std::memory_order_relaxed);
+                abortFlag.store(true, std::memory_order_relaxed);
+                break;
+            }
+
+            if (!trResp.ok() && (trResp.statusCode == 403 || trResp.statusCode == 404))
+            {
+                auto secondResp = getWithRetry(secondUrl, false, cancelFlag);
+                if (secondResp.error == "CANCELLED" || isCancelled(cancelFlag))
+                {
+                    anyCancelled.store(true, std::memory_order_relaxed);
+                    abortFlag.store(true, std::memory_order_relaxed);
+                    break;
+                }
+                if (secondResp.ok() && !startWithFallback)
+                    preferFallbackCdn.store(true, std::memory_order_relaxed);
+                trResp = std::move(secondResp);
+            }
+
+            if (!trResp.ok())
+            {
+                {
+                    std::lock_guard<std::mutex> lock(errAndProgressMutex);
+                    if (firstErrorCode.isEmpty())
+                    {
+                        firstErrorCode = trResp.error.empty()
+                                             ? ("TRACK_HTTP_" + juce::String(trResp.statusCode))
+                                             : fromUtf8(trResp.error);
+                        firstErrorMessage = juce::String::fromUTF8("Error descargando pista ")
+                                            + juce::String(static_cast<int>(jobIdx) + 1)
+                                            + " desde CloudFront (" + firstErrorCode + ")";
+                    }
+                }
+                abortFlag.store(true, std::memory_order_relaxed);
+                break;
+            }
+
+            out.rawTrackJsons[jobIdx] = std::move(trResp.body);
+            const int doneNow = completedSteps.fetch_add(1, std::memory_order_relaxed) + 1;
+            const int tracksDone = std::min(static_cast<int>(numTracks), std::max(0, doneNow - 1));
+            reportProgress(juce::String::fromUTF8("Descargando pistas (")
+                           + juce::String(tracksDone) + "/" + juce::String(static_cast<int>(numTracks)) + ")...");
+        }
+    };
+
+    const int maxWorkers = std::clamp(config.maxConcurrentDownloads, 1, 6);
+    const size_t workerCount = std::min<size_t>(static_cast<size_t>(maxWorkers), totalJobs);
+    if (workerCount <= 1)
+    {
+        runWorker();
+    }
+    else
+    {
+        std::vector<std::thread> workers;
+        workers.reserve(workerCount);
+        for (size_t w = 0; w < workerCount; ++w)
+            workers.emplace_back(runWorker);
+        for (auto& th : workers)
         {
-            out.cancelled = true;
-            out.errorCode = "CANCELLED";
-            out.errorMessage = juce::String::fromUTF8("Descarga cancelada.");
-            return out;
+            if (th.joinable())
+                th.join();
         }
-
-        if (!trResp.ok())
-        {
-            out.errorCode = trResp.error.empty()
-                                ? ("TRACK_HTTP_" + juce::String(trResp.statusCode))
-                                : fromUtf8(trResp.error);
-            out.errorMessage = juce::String::fromUTF8("Error descargando pista ")
-                               + juce::String(static_cast<int>(i) + 1) + " desde CloudFront (" + out.errorCode + ")";
-            return out;
-        }
-
-        out.rawTrackJsons.push_back(std::move(trResp.body));
     }
 
-    // 3. Best-effort GET /api/video-points/{songId}/{revisionId}/list
-    if (!isCancelled(cancelFlag))
+    if (anyCancelled.load(std::memory_order_relaxed) || isCancelled(cancelFlag))
     {
-        const std::string vpUrl = "https://www.songsterr.com/api/video-points/" + externalId + "/" + revStr + "/list";
-        const auto vpResp = getWithRetry(vpUrl, false, cancelFlag);
-        if (vpResp.ok() && !vpResp.body.empty())
-            out.videoPointsJson = vpResp.body;
+        out.cancelled = true;
+        out.errorCode = "CANCELLED";
+        out.errorMessage = juce::String::fromUTF8("Descarga cancelada.");
+        out.rawTrackJsons.clear();
+        return out;
+    }
+
+    if (firstErrorCode.isNotEmpty())
+    {
+        out.errorCode = firstErrorCode;
+        out.errorMessage = firstErrorMessage;
+        out.rawTrackJsons.clear();
+        return out;
     }
 
     out.ok = true;
@@ -512,20 +765,59 @@ SongsterrFetchResult SongsterrClient::fetchSongBundle(int64_t songId,
 
 juce::String SongsterrClient::buildWebConversionPayloadJson(const SongsterrFetchResult& bundle)
 {
-    auto root = std::make_unique<juce::DynamicObject>();
-    root->setProperty("songId", static_cast<juce::int64>(bundle.songId));
-    root->setProperty("revisionId", bundle.revisionId);
-    root->setProperty("title", bundle.title);
-    root->setProperty("artist", bundle.artist);
-    root->setProperty("defaultTrack", bundle.defaultTrack);
-    root->setProperty("meta", parseJsonUtf8(bundle.metaJson));
+    auto isRawJsonObject = [](const std::string& raw) -> bool
+    {
+        size_t s = 0;
+        while (s < raw.size() && std::isspace(static_cast<unsigned char>(raw[s]))) ++s;
+        size_t e = raw.size();
+        while (e > s && std::isspace(static_cast<unsigned char>(raw[e - 1]))) --e;
+        return (e - s >= 2) && raw[s] == '{' && raw[e - 1] == '}';
+    };
 
-    juce::Array<juce::var> rawTracks;
+    auto appendRawOrEscaped = [&](std::string& dst, const std::string& raw, bool fallbackEmptyObj)
+    {
+        if (isRawJsonObject(raw))
+        {
+            dst.append(raw);
+        }
+        else if (raw.empty() && fallbackEmptyObj)
+        {
+            dst.append("{}");
+        }
+        else
+        {
+            dst.append(juce::JSON::toString(juce::var(fromUtf8(raw)), true).toStdString());
+        }
+    };
+
+    size_t estimatedBytes = 256 + bundle.metaJson.size();
     for (const auto& raw : bundle.rawTrackJsons)
-        rawTracks.add(fromUtf8(raw));
-    root->setProperty("rawTrackJsons", rawTracks);
+        estimatedBytes += raw.size() + 4;
 
-    return juce::JSON::toString(juce::var(root.release()), true);
+    std::string json;
+    json.reserve(estimatedBytes);
+    json.append("{\"songId\":");
+    json.append(std::to_string(bundle.songId));
+    json.append(",\"revisionId\":");
+    json.append(juce::JSON::toString(juce::var(bundle.revisionId), true).toStdString());
+    json.append(",\"title\":");
+    json.append(juce::JSON::toString(juce::var(bundle.title), true).toStdString());
+    json.append(",\"artist\":");
+    json.append(juce::JSON::toString(juce::var(bundle.artist), true).toStdString());
+    json.append(",\"defaultTrack\":");
+    json.append(std::to_string(bundle.defaultTrack));
+    json.append(",\"meta\":");
+    appendRawOrEscaped(json, bundle.metaJson, true);
+    json.append(",\"rawTrackJsons\":[");
+    for (size_t i = 0; i < bundle.rawTrackJsons.size(); ++i)
+    {
+        if (i > 0)
+            json.push_back(',');
+        appendRawOrEscaped(json, bundle.rawTrackJsons[i], false);
+    }
+    json.append("]}");
+
+    return fromUtf8(json);
 }
 
 bool SongsterrClient::parseVideoPointsToSyncMap(const juce::String& videoPointsJson,

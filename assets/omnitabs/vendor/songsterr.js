@@ -195,7 +195,15 @@
     function applyBend(alphaTab, note, bend) {
         if (!bend) return;
         const points = Array.isArray(bend.points) ? bend.points : (Array.isArray(bend) ? bend : null);
-        if (!points || points.length === 0) return;
+        if (!points || points.length === 0) {
+            if (typeof bend === 'object' && typeof bend.tone === 'number' && bend.tone > 0) {
+                const value = Math.max(0, Math.min(12, Math.round(bend.tone / 25)));
+                note.addBendPoint(new alphaTab.model.BendPoint(0, 0));
+                note.addBendPoint(new alphaTab.model.BendPoint(30, value));
+                note.addBendPoint(new alphaTab.model.BendPoint(60, value));
+            }
+            return;
+        }
 
         for (const p of points) {
             if (!p || typeof p !== 'object') continue;
@@ -203,11 +211,27 @@
             const rawPos = typeof p.position === 'number' ? p.position : 0;
             const offset = rawPos > 60 ? Math.round((rawPos / 100) * 60) : Math.round(rawPos);
             const rawTone = typeof p.tone === 'number' ? p.tone : 0;
-            // Songsterr stores tone in cents (e.g., 100 = half step or 200 = full step; quarter-tone = 25 or 50)
             // In Songsterr JSON, tone=100 is 1 full step (4 quarter-tones in alphaTab BendPoint.value)
             const value = Math.max(0, Math.min(12, Math.round(rawTone / 25)));
             note.addBendPoint(new alphaTab.model.BendPoint(Math.max(0, Math.min(60, offset)), value));
         }
+    }
+
+    function mapTremoloDuration(alphaTab, trem) {
+        const D = alphaTab.model.Duration;
+        if (!trem) return null;
+        if (typeof trem === 'number') {
+            if (trem <= 8) return D.Eighth;
+            if (trem <= 16) return D.Sixteenth;
+            return D.ThirtySecond;
+        }
+        if (typeof trem === 'string') {
+            const s = trem.toLowerCase();
+            if (s.includes('8')) return D.Eighth;
+            if (s.includes('16')) return D.Sixteenth;
+            if (s.includes('32')) return D.ThirtySecond;
+        }
+        return null;
     }
 
     function normalizePercussionArticulation(fret) {
@@ -384,7 +408,10 @@
 
             const vol = typeof tj.volume === 'number' ? tj.volume : 1.0;
             track.playbackInfo.volume = Math.max(0, Math.min(16, Math.round(vol * 15)));
-            track.playbackInfo.balance = 8;
+            const bal = typeof tj.balance === 'number'
+                ? Math.max(0, Math.min(16, Math.round(tj.balance)))
+                : 8;
+            track.playbackInfo.balance = bal;
 
             const staff = track.staves[0];
             let stringsCount = 6;
@@ -486,6 +513,38 @@
                         if (sb.vibrato) beat.vibrato = alphaTab.model.VibratoType.Slight;
                         if (sb.wideVibrato) beat.vibrato = alphaTab.model.VibratoType.Wide;
 
+                        if (alphaTab.model.GraceType && sb.grace) {
+                            const g = typeof sb.grace === 'string' ? sb.grace.toLowerCase() : '';
+                            if (g === 'on') beat.graceType = alphaTab.model.GraceType.OnBeat;
+                            else beat.graceType = alphaTab.model.GraceType.BeforeBeat;
+                        }
+
+                        if (alphaTab.model.BrushType) {
+                            if (sb.upStroke || sb.brush === 'up')
+                                beat.brushType = alphaTab.model.BrushType.BrushUp;
+                            else if (sb.downStroke || sb.brush === 'down')
+                                beat.brushType = alphaTab.model.BrushType.BrushDown;
+                            else if (sb.arpeggio === 'up')
+                                beat.brushType = alphaTab.model.BrushType.ArpeggioUp;
+                            else if (sb.arpeggio === 'down')
+                                beat.brushType = alphaTab.model.BrushType.ArpeggioDown;
+                        }
+
+                        if (alphaTab.model.PickStroke && sb.pickStroke) {
+                            const ps = String(sb.pickStroke).toLowerCase();
+                            if (ps === 'up') beat.pickStroke = alphaTab.model.PickStroke.Up;
+                            else if (ps === 'down') beat.pickStroke = alphaTab.model.PickStroke.Down;
+                        }
+
+                        if (sb.tremolo) {
+                            const tremDur = mapTremoloDuration(alphaTab, sb.tremolo);
+                            if (tremDur !== null) beat.tremoloSpeed = tremDur;
+                        }
+
+                        if (typeof sb.lyrics === 'string' && sb.lyrics.length > 0) {
+                            beat.lyrics = [sb.lyrics];
+                        }
+
                         const dyn = mapDynamic(alphaTab, sb.velocity);
                         if (dyn !== null) beat.dynamics = dyn;
 
@@ -565,11 +624,29 @@
 
             // Locate beat closest to ratio position using computed playbackStart
             const beats = bar.voices[0].beats;
-            const targetBeat = beats[0];
+            const ratio = Math.max(0, Math.min(1, ia.position));
+            let targetBeat = beats[0];
+            if (beats.length > 1) {
+                const firstStart = typeof beats[0].playbackStart === 'number' ? beats[0].playbackStart : 0;
+                const lastBeat = beats[beats.length - 1];
+                const lastEnd = (typeof lastBeat.playbackStart === 'number' ? lastBeat.playbackStart : 0)
+                              + (typeof lastBeat.playbackDuration === 'number' ? lastBeat.playbackDuration : 0);
+                const barDur = Math.max(1, lastEnd - firstStart);
+                const targetTick = firstStart + ratio * barDur;
+                let bestDist = Infinity;
+                for (const b of beats) {
+                    const bStart = typeof b.playbackStart === 'number' ? b.playbackStart : firstStart;
+                    const dist = Math.abs(bStart - targetTick);
+                    if (dist < bestDist) {
+                        bestDist = dist;
+                        targetBeat = b;
+                    }
+                }
+            }
             const auto = new alphaTab.model.Automation();
             auto.type = alphaTab.model.AutomationType.Instrument;
             auto.value = ia.program;
-            auto.ratioPosition = Math.max(0, Math.min(1, ia.position));
+            auto.ratioPosition = ratio;
             targetBeat.automations.push(auto);
         }
 

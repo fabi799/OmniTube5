@@ -170,10 +170,12 @@ public:
             queryBox.setTextToShowWhenEmpty(
                 juce::String::fromUTF8("Artista, canción, URL de Songsterr o ID numérico..."),
                 ds::color::kTextMuted);
+            queryBox.onTextChange = [this] { updateDirectImportButton(); };
             queryBox.onReturnKey = [this]
             {
-                if (onSearchRequested && queryBox.getText().trim().isNotEmpty())
-                    onSearchRequested(queryBox.getText().trim());
+                const auto q = queryBox.getText().trim();
+                if (q.isNotEmpty() && onSearchRequested)
+                    onSearchRequested(q);
             };
             addAndMakeVisible(queryBox);
 
@@ -185,6 +187,21 @@ public:
             };
             addAndMakeVisible(searchBtn);
 
+            directImportBtn.setButtonText("Importar ID");
+            directImportBtn.setTooltip(juce::String::fromUTF8("Importa directamente la URL o el ID numérico pegado en la barra"));
+            directImportBtn.setEnabled(false);
+            directImportBtn.onClick = [this]
+            {
+                if (isBusy)
+                    return;
+                if (const auto id = omnitabs::SongsterrClient::extractSongIdFromInput(queryBox.getText().trim().toStdString()))
+                {
+                    if (onImportRequested)
+                        onImportRequested(*id, false, -1);
+                }
+            };
+            addAndMakeVisible(directImportBtn);
+
             cancelBtn.setButtonText("Cancelar");
             cancelBtn.setEnabled(false);
             cancelBtn.onClick = [this]
@@ -194,12 +211,26 @@ public:
             };
             addAndMakeVisible(cancelBtn);
 
+            guitarOnlyToggle.setButtonText("Solo con guitarra");
+            guitarOnlyToggle.setToggleState(false, juce::dontSendNotification);
+            guitarOnlyToggle.onClick = [this] { applyResultsFilter(); };
+            addAndMakeVisible(guitarOnlyToggle);
+
             resultsList.setModel(this);
-            resultsList.setRowHeight(46);
+            resultsList.setRowHeight(50);
             resultsList.setColour(juce::ListBox::backgroundColourId, ds::color::kBgPanel);
             resultsList.setColour(juce::ListBox::outlineColourId, ds::color::kBorderSubtle);
             resultsList.setOutlineThickness(1);
             addAndMakeVisible(resultsList);
+
+            trackPickLabel.setText("Pista inicial:", juce::dontSendNotification);
+            trackPickLabel.setFont(ds::monoFont(11.0f, true));
+            trackPickLabel.setColour(juce::Label::textColourId, ds::color::kTextSecondary);
+            addAndMakeVisible(trackPickLabel);
+
+            trackPickBox.setTextWhenNothingSelected(juce::String::fromUTF8("Automática (mejor guitarra)"));
+            trackPickBox.setEnabled(false);
+            addAndMakeVisible(trackPickBox);
 
             importBtn.setButtonText("Importar y abrir");
             importBtn.setEnabled(false);
@@ -253,6 +284,7 @@ public:
         {
             if (q.trim().isNotEmpty())
                 queryBox.setText(q.trim(), juce::dontSendNotification);
+            updateDirectImportButton();
         }
 
         void setBusy(bool busy, const juce::String& msg)
@@ -260,6 +292,7 @@ public:
             isBusy = busy;
             searchBtn.setEnabled(!busy);
             cancelBtn.setEnabled(busy);
+            updateDirectImportButton();
             updateActionButtons();
             if (msg.isNotEmpty())
                 statusLabel.setText(msg, juce::dontSendNotification);
@@ -274,12 +307,8 @@ public:
 
         void setResults(std::vector<omnitabs::SongsterrSearchResult> newResults)
         {
-            results = std::move(newResults);
-            resultsList.updateContent();
-            if (!results.empty())
-                resultsList.selectRow(0);
-            resultsList.repaint();
-            updateActionButtons();
+            allResults = std::move(newResults);
+            applyResultsFilter();
         }
 
         void refreshCacheBadges()
@@ -296,13 +325,17 @@ public:
         void resized() override
         {
             auto r = getLocalBounds().reduced(12);
-            headerLabel.setBounds(r.removeFromTop(20));
+            auto hdrRow = r.removeFromTop(22);
+            guitarOnlyToggle.setBounds(hdrRow.removeFromRight(142));
+            headerLabel.setBounds(hdrRow);
             r.removeFromTop(6);
 
             auto searchRow = r.removeFromTop(28);
-            cancelBtn.setBounds(searchRow.removeFromRight(80));
+            cancelBtn.setBounds(searchRow.removeFromRight(76));
             searchRow.removeFromRight(6);
-            searchBtn.setBounds(searchRow.removeFromRight(76));
+            directImportBtn.setBounds(searchRow.removeFromRight(92));
+            searchRow.removeFromRight(6);
+            searchBtn.setBounds(searchRow.removeFromRight(72));
             searchRow.removeFromRight(6);
             queryBox.setBounds(searchRow);
             r.removeFromTop(8);
@@ -320,22 +353,112 @@ public:
             openBrowserBtn.setBounds(btnRow.removeFromLeft(142));
             r.removeFromBottom(8);
 
+            auto trackRow = r.removeFromBottom(26);
+            trackPickLabel.setBounds(trackRow.removeFromLeft(94));
+            trackPickBox.setBounds(trackRow);
+            r.removeFromBottom(8);
+
             resultsList.setBounds(r);
         }
 
         std::function<void(const juce::String&)> onSearchRequested;
-        std::function<void(int64_t, bool)> onImportRequested;
+        std::function<void(int64_t, bool, int)> onImportRequested;
         std::function<void()> onCancelRequested;
         std::function<bool(int64_t)> isSongCachedFn;
 
     private:
+        static bool songHasGuitarTrack(const omnitabs::SongsterrSearchResult& item)
+        {
+            for (const auto& t : item.tracks)
+            {
+                if (t.isPercussion)
+                    continue;
+                const auto li = t.instrument.toLowerCase();
+                const auto ln = t.name.toLowerCase();
+                const bool isBass = (t.instrumentId >= 32 && t.instrumentId <= 39)
+                                 || li.contains("bass") || ln.contains("bass");
+                if (!isBass && ((t.instrumentId >= 24 && t.instrumentId <= 31)
+                                || li.contains("guitar") || ln.contains("guitar")
+                                || t.tuning.size() >= 6))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        void updateDirectImportButton()
+        {
+            const bool hasId = omnitabs::SongsterrClient::extractSongIdFromInput(
+                queryBox.getText().trim().toStdString()).has_value();
+            directImportBtn.setEnabled(!isBusy && hasId);
+        }
+
+        void applyResultsFilter()
+        {
+            const bool onlyGuitar = guitarOnlyToggle.getToggleState();
+            results.clear();
+            results.reserve(allResults.size());
+            for (const auto& item : allResults)
+            {
+                if (!onlyGuitar || songHasGuitarTrack(item))
+                    results.push_back(item);
+            }
+            resultsList.updateContent();
+            if (!results.empty())
+                resultsList.selectRow(0);
+            else
+                refreshTrackPickerForSelectedRow();
+            resultsList.repaint();
+            updateActionButtons();
+        }
+
+        void refreshTrackPickerForSelectedRow()
+        {
+            trackPickBox.clear(juce::dontSendNotification);
+            const int row = resultsList.getSelectedRow();
+            if (row < 0 || row >= static_cast<int>(results.size()))
+            {
+                trackPickBox.setEnabled(false);
+                return;
+            }
+
+            const auto& item = results[static_cast<size_t>(row)];
+            if (item.tracks.empty())
+            {
+                trackPickBox.addItem(juce::String::fromUTF8("Pista predeterminada"), 1);
+                trackPickBox.setSelectedId(1, juce::dontSendNotification);
+                trackPickBox.setEnabled(false);
+                return;
+            }
+
+            for (size_t i = 0; i < item.tracks.size(); ++i)
+            {
+                const auto& t = item.tracks[i];
+                juce::String lbl = juce::String(static_cast<int>(i) + 1) + ". " + t.name;
+                if (t.instrument.isNotEmpty() && !t.name.containsIgnoreCase(t.instrument))
+                    lbl += " (" + t.instrument + ")";
+                const auto tuningLbl = omnitabs::SongsterrClient::formatTuningLabel(t.tuning);
+                if (tuningLbl.isNotEmpty())
+                    lbl += juce::String::fromUTF8(" — ") + tuningLbl;
+                trackPickBox.addItem(lbl, static_cast<int>(i) + 1);
+            }
+
+            const int bestIdx = omnitabs::SongsterrClient::pickBestGuitarTrackIndex(item.tracks, item.defaultTrack);
+            trackPickBox.setSelectedId(bestIdx + 1, juce::dontSendNotification);
+            trackPickBox.setEnabled(true);
+        }
+
         void triggerSelectedImport(bool forceRefresh)
         {
             if (isBusy)
                 return;
             const int row = resultsList.getSelectedRow();
             if (row >= 0 && row < static_cast<int>(results.size()) && onImportRequested)
-                onImportRequested(results[static_cast<size_t>(row)].songId, forceRefresh);
+            {
+                const int chosenTrack = trackPickBox.isEnabled() ? (trackPickBox.getSelectedId() - 1) : -1;
+                onImportRequested(results[static_cast<size_t>(row)].songId, forceRefresh, chosenTrack);
+            }
         }
 
         void updateActionButtons()
@@ -346,6 +469,7 @@ public:
             importBtn.setButtonText(cached ? "Abrir desde biblioteca" : "Importar y abrir");
             importBtn.setEnabled(!isBusy && valid);
             refreshBtn.setEnabled(!isBusy && valid && cached);
+            trackPickBox.setEnabled(!isBusy && valid && !results[static_cast<size_t>(row)].tracks.empty());
         }
 
         int getNumRows() override { return static_cast<int>(results.size()); }
@@ -364,8 +488,17 @@ public:
                 g.fillRect(0, 0, width, height);
             }
 
-            auto area = juce::Rectangle<int>(0, 0, width, height).reduced(8, 4);
+            auto area = juce::Rectangle<int>(0, 0, width, height).reduced(8, 5);
             auto top = area.removeFromTop(20);
+
+            if (cached || !item.hasPlayer)
+            {
+                const juce::String badge = cached ? "[En biblioteca]" : "[Sin tab interactiva]";
+                auto badgeArea = top.removeFromRight(125);
+                g.setColour(cached ? ds::color::kAccentCopper : ds::color::kWarnAmber);
+                g.setFont(ds::monoFont(10.0f, true));
+                g.drawText(badge, badgeArea, juce::Justification::centredRight, true);
+            }
 
             g.setColour(ds::color::kTextPrimary);
             g.setFont(ds::uiFont(13.0f, true));
@@ -373,19 +506,19 @@ public:
                                    + item.title;
             g.drawText(titleLine, top, juce::Justification::centredLeft, true);
 
-            juce::String meta = "ID " + juce::String(item.songId)
-                                + "  |  " + juce::String(static_cast<int>(item.tracks.size())) + " pistas";
-            if (cached)
-                meta += "  |  [En biblioteca]";
-            else if (!item.hasPlayer)
-                meta += "  |  [Sin tab interactiva]";
+            const juce::String meta = omnitabs::SongsterrClient::formatTrackSummaryLine(item.tracks)
+                                    + "  |  ID " + juce::String(item.songId);
 
-            g.setColour(cached ? ds::color::kAccentCopper : ds::color::kTextMuted);
+            g.setColour(ds::color::kTextMuted);
             g.setFont(ds::monoFont(10.5f));
             g.drawText(meta, area, juce::Justification::centredLeft, true);
         }
 
-        void selectedRowsChanged(int) override { updateActionButtons(); }
+        void selectedRowsChanged(int) override
+        {
+            refreshTrackPickerForSelectedRow();
+            updateActionButtons();
+        }
 
         void listBoxItemDoubleClicked(int row, const juce::MouseEvent&) override
         {
@@ -395,13 +528,18 @@ public:
 
         bool isBusy = false;
         juce::String lastFallbackUrl;
+        std::vector<omnitabs::SongsterrSearchResult> allResults;
         std::vector<omnitabs::SongsterrSearchResult> results;
 
         juce::Label headerLabel;
+        juce::ToggleButton guitarOnlyToggle;
         juce::TextEditor queryBox;
         juce::TextButton searchBtn;
+        juce::TextButton directImportBtn;
         juce::TextButton cancelBtn;
         juce::ListBox resultsList;
+        juce::Label trackPickLabel;
+        juce::ComboBox trackPickBox;
         juce::TextButton importBtn;
         juce::TextButton refreshBtn;
         juce::TextButton openBrowserBtn;
@@ -1016,6 +1154,7 @@ OmniTabsComponent::~OmniTabsComponent()
     stopTimer();
     songsterrWindow.reset();
     cancelSongsterrIfRunning();
+    songsterrHttpClient.reset();
     cancelAlignmentIfRunning();
     cancelBulkImportIfRunning();
     if (transport.getSnapshot().mode == omnitabs::SyncClockMode::localAudioNative)
@@ -1266,6 +1405,8 @@ void OmniTabsComponent::handleWebEvent(const juce::var& payload)
             const int pref = currentSong.has_value()
                 ? std::clamp(currentSong->preferredTrackIndex, 0, trackBox.getNumItems() - 1) : 0;
             trackBox.setSelectedItemIndex(pref, juce::dontSendNotification);
+            if (pref > 0)
+                evalJs("window.OmniTabsBridge && window.OmniTabsBridge.setTrack(" + juce::String(pref) + ");");
         }
 
         const int bars = static_cast<int>(obj->getProperty("barCount"));
@@ -2630,9 +2771,9 @@ void OmniTabsComponent::openSongsterrSearchWindow()
         {
             startSongsterrSearch(q);
         };
-        content.onImportRequested = [this](int64_t songId, bool forceRefresh)
+        content.onImportRequested = [this](int64_t songId, bool forceRefresh, int preferredTrackIdx)
         {
-            startSongsterrImport(songId, forceRefresh);
+            startSongsterrImport(songId, forceRefresh, preferredTrackIdx);
         };
         content.onCancelRequested = [this]
         {
@@ -2667,7 +2808,30 @@ void OmniTabsComponent::startSongsterrSearch(const juce::String& query)
     if (trimmed.isEmpty())
         return;
 
+    const auto normKey = trimmed.toLowerCase();
+    const auto nowMs = juce::Time::currentTimeMillis();
+    constexpr juce::int64 kCacheTtlMs = 5 * 60 * 1000;
+    for (const auto& entry : songsterrSearchCache)
+    {
+        if (entry.normalizedQuery == normKey && (nowMs - entry.timestampMs) <= kCacheTtlMs)
+        {
+            if (songsterrWindow != nullptr)
+            {
+                auto& content = songsterrWindow->getSearchContent();
+                content.setResults(entry.results);
+                content.setBusy(false, juce::String(static_cast<int>(entry.results.size()))
+                                           + juce::String::fromUTF8(" resultados (caché instantánea, 0 HTTP)."));
+            }
+            updateStatus(juce::String::fromUTF8("Songsterr (caché): ")
+                         + juce::String(static_cast<int>(entry.results.size())) + " resultados.");
+            return;
+        }
+    }
+
     cancelSongsterrIfRunning();
+    if (songsterrHttpClient == nullptr)
+        songsterrHttpClient = std::make_unique<omnitabs::WinHttpSongsterrClient>();
+
     songsterrCancelFlag.store(false, std::memory_order_relaxed);
     songsterrRunning.store(true, std::memory_order_relaxed);
 
@@ -2675,18 +2839,18 @@ void OmniTabsComponent::startSongsterrSearch(const juce::String& query)
         songsterrWindow->getSearchContent().setBusy(true, juce::String::fromUTF8("Buscando en Songsterr..."));
     updateStatus(juce::String::fromUTF8("Buscando en Songsterr: ") + trimmed + "...");
 
+    auto* httpPtr = songsterrHttpClient.get();
     juce::Component::SafePointer<OmniTabsComponent> safeThis(this);
-    songsterrThread = std::make_unique<std::thread>([safeThis, trimmed]()
+    songsterrThread = std::make_unique<std::thread>([safeThis, trimmed, normKey, httpPtr]()
     {
-        omnitabs::WinHttpSongsterrClient http;
-        omnitabs::SongsterrClient client(http);
+        omnitabs::SongsterrClient client(*httpPtr);
         std::atomic<bool> fallbackCancel { true };
         const std::atomic<bool>& cancelRef = (safeThis != nullptr) ? safeThis->songsterrCancelFlag : fallbackCancel;
 
         juce::String err;
         auto results = client.searchSongs(trimmed, 25, &err, &cancelRef);
 
-        juce::MessageManager::callAsync([safeThis, results = std::move(results), err]() mutable
+        juce::MessageManager::callAsync([safeThis, normKey, results = std::move(results), err]() mutable
         {
             if (safeThis == nullptr)
                 return;
@@ -2694,6 +2858,17 @@ void OmniTabsComponent::startSongsterrSearch(const juce::String& query)
             safeThis->songsterrRunning.store(false, std::memory_order_relaxed);
             if (err == "CANCELLED")
                 return;
+
+            if (err.isEmpty() && !results.empty())
+            {
+                auto& cache = safeThis->songsterrSearchCache;
+                cache.erase(std::remove_if(cache.begin(), cache.end(),
+                                           [&](const SongsterrSearchCacheEntry& e) { return e.normalizedQuery == normKey; }),
+                            cache.end());
+                cache.push_back(SongsterrSearchCacheEntry { normKey, results, juce::Time::currentTimeMillis() });
+                if (cache.size() > 16)
+                    cache.erase(cache.begin());
+            }
 
             if (safeThis->songsterrWindow != nullptr)
             {
@@ -2711,7 +2886,7 @@ void OmniTabsComponent::startSongsterrSearch(const juce::String& query)
                 else
                 {
                     content.setBusy(false, juce::String(static_cast<int>(results.size()))
-                                               + juce::String::fromUTF8(" resultados encontrados. Doble clic o 'Importar y abrir'."));
+                                               + juce::String::fromUTF8(" resultados encontrados. Elige pista inicial y pulsa 'Importar y abrir'."));
                 }
             }
 
@@ -2722,7 +2897,7 @@ void OmniTabsComponent::startSongsterrSearch(const juce::String& query)
     });
 }
 
-void OmniTabsComponent::startSongsterrImport(int64_t songId, bool forceRefresh)
+void OmniTabsComponent::startSongsterrImport(int64_t songId, bool forceRefresh, int preferredTrackIndex)
 {
     if (songId <= 0)
         return;
@@ -2730,8 +2905,13 @@ void OmniTabsComponent::startSongsterrImport(int64_t songId, bool forceRefresh)
     // 0-HTTP local cache hit in SongLibrary v2 unless forceRefresh is explicitly requested
     if (!forceRefresh)
     {
-        if (const auto cached = library.findBySongsterrId(songId))
+        if (auto cached = library.findBySongsterrId(songId))
         {
+            if (preferredTrackIndex >= 0 && cached->preferredTrackIndex != preferredTrackIndex)
+            {
+                cached->preferredTrackIndex = preferredTrackIndex;
+                (void) library.upsertEntry(*cached, true);
+            }
             loadSongEntry(*cached);
             if (songsterrWindow != nullptr)
                 songsterrWindow->setVisible(false);
@@ -2742,27 +2922,42 @@ void OmniTabsComponent::startSongsterrImport(int64_t songId, bool forceRefresh)
     }
 
     cancelSongsterrIfRunning();
+    if (songsterrHttpClient == nullptr)
+        songsterrHttpClient = std::make_unique<omnitabs::WinHttpSongsterrClient>();
+
     songsterrCancelFlag.store(false, std::memory_order_relaxed);
     songsterrRunning.store(true, std::memory_order_relaxed);
 
     if (songsterrWindow != nullptr)
-        songsterrWindow->getSearchContent().setBusy(true, juce::String::fromUTF8("Descargando metadatos y pistas desde Songsterr..."));
+        songsterrWindow->getSearchContent().setBusy(true, juce::String::fromUTF8("Descargando metadatos y pistas en paralelo..."));
     updateStatus(juce::String::fromUTF8("Descargando canción Songsterr #") + juce::String(songId) + "...");
 
+    auto* httpPtr = songsterrHttpClient.get();
     juce::Component::SafePointer<OmniTabsComponent> safeThis(this);
-    songsterrThread = std::make_unique<std::thread>([safeThis, songId]()
+    songsterrThread = std::make_unique<std::thread>([safeThis, songId, forceRefresh, preferredTrackIndex, httpPtr]()
     {
-        omnitabs::WinHttpSongsterrClient http;
-        omnitabs::SongsterrClient client(http);
+        omnitabs::SongsterrClient client(*httpPtr);
         std::atomic<bool> fallbackCancel { true };
         const std::atomic<bool>& cancelRef = (safeThis != nullptr) ? safeThis->songsterrCancelFlag : fallbackCancel;
 
-        auto res = client.fetchSongBundle(songId, &cancelRef);
+        auto onProgress = [safeThis](int /*completed*/, int /*total*/, const juce::String& stage)
+        {
+            juce::MessageManager::callAsync([safeThis, stage]()
+            {
+                if (safeThis == nullptr)
+                    return;
+                if (safeThis->songsterrWindow != nullptr)
+                    safeThis->songsterrWindow->getSearchContent().setStatus(stage);
+                safeThis->updateStatus("Songsterr: " + stage);
+            });
+        };
+
+        auto res = client.fetchSongBundle(songId, &cancelRef, onProgress);
         std::string payloadUtf8;
         if (res.ok)
             payloadUtf8 = omnitabs::SongsterrClient::buildWebConversionPayloadJson(res).toStdString();
 
-        juce::MessageManager::callAsync([safeThis, res = std::move(res), payloadUtf8 = std::move(payloadUtf8)]() mutable
+        juce::MessageManager::callAsync([safeThis, forceRefresh, preferredTrackIndex, res = std::move(res), payloadUtf8 = std::move(payloadUtf8)]() mutable
         {
             if (safeThis == nullptr)
                 return;
@@ -2787,6 +2982,8 @@ void OmniTabsComponent::startSongsterrImport(int64_t songId, bool forceRefresh)
                 std::lock_guard<std::mutex> lock(safeThis->pendingSongsterrMutex);
                 safeThis->pendingSongsterrPayloadJson = std::move(payloadUtf8);
                 safeThis->pendingSongsterrResult = std::move(res);
+                safeThis->pendingSongsterrPreferredTrack = preferredTrackIndex;
+                safeThis->pendingSongsterrForceRefresh = forceRefresh;
                 ++safeThis->pendingSongsterrRequestId;
             }
 
@@ -2828,13 +3025,19 @@ void OmniTabsComponent::handleSongsterrConvertedEvent(const juce::DynamicObject&
     const bool ok = static_cast<bool>(obj.getProperty("ok"));
 
     std::optional<omnitabs::SongsterrFetchResult> bundle;
+    int chosenPreferredTrack = -1;
+    bool wasForceRefresh = false;
     {
         std::lock_guard<std::mutex> lock(pendingSongsterrMutex);
         if (reqId != pendingSongsterrRequestId || !pendingSongsterrResult.has_value())
             return;
         bundle = std::move(pendingSongsterrResult);
+        chosenPreferredTrack = pendingSongsterrPreferredTrack;
+        wasForceRefresh = pendingSongsterrForceRefresh;
         pendingSongsterrResult.reset();
         pendingSongsterrPayloadJson.clear();
+        pendingSongsterrPreferredTrack = -1;
+        pendingSongsterrForceRefresh = false;
     }
 
     if (!ok)
@@ -2870,6 +3073,8 @@ void OmniTabsComponent::handleSongsterrConvertedEvent(const juce::DynamicObject&
         return;
     }
 
+    const auto existingSongsterr = library.findBySongsterrId(bundle->songId);
+
     omnitabs::SongLibraryEntry entry;
     const auto importRes = library.importAndAddScore(tmpFile, entry, false);
     (void) tmpFile.deleteFile();
@@ -2889,9 +3094,22 @@ void OmniTabsComponent::handleSongsterrConvertedEvent(const juce::DynamicObject&
         entry.artist = bundle->artist;
     entry.origin = "songsterr";
     entry.originalSourcePath = "songsterr://" + juce::String(bundle->songId) + "/" + bundle->revisionId;
-    entry.preferredTrackIndex = bundle->defaultTrack;
+    entry.preferredTrackIndex = (chosenPreferredTrack >= 0)
+        ? chosenPreferredTrack
+        : omnitabs::SongsterrClient::pickBestGuitarTrackIndex(bundle->tracks, bundle->defaultTrack);
     entry.variantGroupKey = omnitabs::SongLibrary::computeVariantGroupKey(entry.artist, entry.title);
     entry.licenseInfo = "Songsterr (importacion personal local)";
+
+    if (existingSongsterr.has_value())
+    {
+        entry.isFavorite = existingSongsterr->isFavorite;
+        entry.linkedSceneId = existingSongsterr->linkedSceneId;
+        entry.linkedGuitarProfileId = existingSongsterr->linkedGuitarProfileId;
+        entry.notes = existingSongsterr->notes;
+        entry.preferredSpeed = existingSongsterr->preferredSpeed;
+        if (wasForceRefresh && existingSongsterr->id != entry.id)
+            (void) library.removeEntry(existingSongsterr->id, true);
+    }
 
     const int barCount = static_cast<int>(obj.getProperty("barCount"));
     const double tempo = static_cast<double>(obj.getProperty("tempo"));

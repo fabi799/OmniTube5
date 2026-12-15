@@ -87,7 +87,7 @@ private:
 
     void openSongsterrSearchWindow();
     void startSongsterrSearch(const juce::String& query);
-    void startSongsterrImport(int64_t songId, bool forceRefresh);
+    void startSongsterrImport(int64_t songId, bool forceRefresh, int preferredTrackIndex = -1);
     void cancelSongsterrIfRunning();
     void triggerPendingSongsterrConversion();
     void handleSongsterrConvertedEvent(const juce::DynamicObject& obj);
@@ -167,12 +167,23 @@ private:
     std::atomic<bool> bulkRunning { false };
     std::unique_ptr<std::thread> bulkThread;
 
+    struct SongsterrSearchCacheEntry
+    {
+        juce::String normalizedQuery;
+        std::vector<omnitabs::SongsterrSearchResult> results;
+        juce::int64 timestampMs = 0;
+    };
+
     std::atomic<bool> songsterrCancelFlag { false };
     std::atomic<bool> songsterrRunning { false };
+    std::unique_ptr<omnitabs::WinHttpSongsterrClient> songsterrHttpClient;
     std::unique_ptr<std::thread> songsterrThread;
+    std::vector<SongsterrSearchCacheEntry> songsterrSearchCache;
     std::mutex pendingSongsterrMutex;
     std::string pendingSongsterrPayloadJson;
     std::optional<omnitabs::SongsterrFetchResult> pendingSongsterrResult;
+    int pendingSongsterrPreferredTrack = -1;
+    bool pendingSongsterrForceRefresh = false;
     uint64_t pendingSongsterrRequestId = 0;
     bool pendingSongsterrConvert = false;
 

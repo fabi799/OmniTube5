@@ -109,6 +109,13 @@ WinHttpSongsterrClient::WinHttpSongsterrClient()
                          WINHTTP_OPTION_DECOMPRESSION,
                          &decompression,
                          sizeof(decompression));
+#if defined(WINHTTP_OPTION_ENABLE_HTTP_PROTOCOL) && defined(WINHTTP_PROTOCOL_FLAG_HTTP2)
+        DWORD http2 = WINHTTP_PROTOCOL_FLAG_HTTP2;
+        (void) WinHttpSetOption(static_cast<HINTERNET>(sessionHandle),
+                                WINHTTP_OPTION_ENABLE_HTTP_PROTOCOL,
+                                &http2,
+                                sizeof(http2));
+#endif
     }
 #endif
 }

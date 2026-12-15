@@ -3144,11 +3144,13 @@ public:
     {
         struct MockSongsterrHttp final : public omnitabs::ISongsterrHttpClient
         {
+            std::mutex mtx;
             std::map<std::string, std::vector<omnitabs::SongsterrHttpResponse>> responses;
             int totalCalls = 0;
 
             void enqueue(const std::string& url, int status, const std::string& body, const std::string& err = {})
             {
+                std::lock_guard<std::mutex> lock(mtx);
                 omnitabs::SongsterrHttpResponse r;
                 r.statusCode = status;
                 r.body = body;
@@ -3165,6 +3167,7 @@ public:
                     c.error = "CANCELLED";
                     return c;
                 }
+                std::lock_guard<std::mutex> lock(mtx);
                 ++totalCalls;
                 auto it = responses.find(request.url);
                 if (it != responses.end() && !it->second.empty())
@@ -3533,10 +3536,216 @@ public:
     }
 };
 
+class SongsterrOptimizationV05Tests final : public juce::UnitTest
+{
+public:
+    SongsterrOptimizationV05Tests() : juce::UnitTest("SongsterrOptimizationV05Tests", "OmniTabs") {}
+
+    void runTest() override
+    {
+        struct ParallelMockHttp final : public omnitabs::ISongsterrHttpClient
+        {
+            std::mutex mtx;
+            std::map<std::string, omnitabs::SongsterrHttpResponse> responses;
+            std::atomic<int> primaryCdnHits { 0 };
+            std::atomic<int> fallbackCdnHits { 0 };
+            std::atomic<int> cancelAfterCalls { -1 };
+            std::atomic<int> callCount { 0 };
+            std::atomic<bool>* externalCancel = nullptr;
+
+            void put(const std::string& url, int status, const std::string& body)
+            {
+                std::lock_guard<std::mutex> lock(mtx);
+                omnitabs::SongsterrHttpResponse r;
+                r.statusCode = status;
+                r.body = body;
+                responses[url] = std::move(r);
+            }
+
+            omnitabs::SongsterrHttpResponse get(const omnitabs::SongsterrHttpRequest& req,
+                                                const std::atomic<bool>* cancelFlag) override
+            {
+                if (cancelFlag != nullptr && cancelFlag->load(std::memory_order_relaxed))
+                {
+                    omnitabs::SongsterrHttpResponse c;
+                    c.error = "CANCELLED";
+                    return c;
+                }
+
+                const int cNum = callCount.fetch_add(1, std::memory_order_relaxed) + 1;
+                if (cancelAfterCalls.load() > 0 && cNum >= cancelAfterCalls.load() && externalCancel != nullptr)
+                    externalCancel->store(true, std::memory_order_relaxed);
+
+                if (req.url.find("dqsljvtekg760.cloudfront.net") != std::string::npos)
+                    primaryCdnHits.fetch_add(1, std::memory_order_relaxed);
+                else if (req.url.find("d3d3l6a6rcgkaf.cloudfront.net") != std::string::npos)
+                    fallbackCdnHits.fetch_add(1, std::memory_order_relaxed);
+
+                std::lock_guard<std::mutex> lock(mtx);
+                auto it = responses.find(req.url);
+                if (it != responses.end())
+                    return it->second;
+
+                omnitabs::SongsterrHttpResponse nf;
+                nf.statusCode = 404;
+                return nf;
+            }
+        };
+
+        beginTest("Parallel fetchSongBundle (8 tracks + video-points) preserves order, reports progress & sticks to working CDN");
+        {
+            ParallelMockHttp mock;
+            std::string tracksJson = "[";
+            for (int i = 0; i < 8; ++i)
+            {
+                if (i > 0) tracksJson += ",";
+                tracksJson += "{\"name\":\"Track " + std::to_string(i) + "\",\"instrument\":\"Distortion Guitar\",\"instrumentId\":30}";
+            }
+            tracksJson += "]";
+
+            mock.put("https://www.songsterr.com/api/meta/9001", 200,
+                     "{\"songId\":9001,\"title\":\"Parallel Riff\",\"artist\":\"Test Band\",\"revisionId\":\"777\",\"image\":\"img777\",\"defaultTrack\":0,\"tracks\":" + tracksJson + "}");
+
+            // Simulate primary CDN 404 for all tracks -> fallback CDN 200
+            for (int i = 0; i < 8; ++i)
+            {
+                mock.put("https://d3d3l6a6rcgkaf.cloudfront.net/9001/777/img777/" + std::to_string(i) + ".json",
+                         200,
+                         "{\"trackIdx\":" + std::to_string(i) + ",\"measures\":[{\"voices\":[]}]}");
+            }
+            mock.put("https://www.songsterr.com/api/video-points/9001/777/list",
+                     200,
+                     "[{\"videoId\":\"dQw4w9WgXcQ\",\"status\":\"done\",\"feature\":\"backing\",\"points\":[0.0,2.0,4.0]}]");
+
+            omnitabs::SongsterrClientConfig cfg;
+            cfg.maxRetries = 0;
+            cfg.baseBackoffMs = 0;
+            cfg.maxConcurrentDownloads = 4;
+            omnitabs::SongsterrClient client(mock, cfg);
+
+            int progressCalls = 0;
+            int maxCompleted = 0;
+            int reportedTotal = 0;
+            const auto res = client.fetchSongBundle(9001, nullptr, [&](int completed, int total, const juce::String&)
+            {
+                ++progressCalls;
+                maxCompleted = std::max(maxCompleted, completed);
+                reportedTotal = total;
+            });
+
+            expect(res.ok);
+            expectEquals(static_cast<int>(res.rawTrackJsons.size()), 8);
+            for (int i = 0; i < 8; ++i)
+                expect(res.rawTrackJsons[static_cast<size_t>(i)].find("\"trackIdx\":" + std::to_string(i)) != std::string::npos);
+            expect(res.videoPointsJson.find("dQw4w9WgXcQ") != std::string::npos);
+            expect(progressCalls >= 9);
+            expectEquals(reportedTotal, 10);
+            expectEquals(maxCompleted, 10);
+            expectEquals(mock.fallbackCdnHits.load(), 8);
+            // Sticky CDN: once fallback succeeds on initial concurrent wave (<= 4 workers), remaining tracks skip primary!
+            expect(mock.primaryCdnHits.load() <= 4);
+        }
+
+        beginTest("Parallel fetchSongBundle respects cooperative cancellation mid-download");
+        {
+            ParallelMockHttp mock;
+            std::atomic<bool> cancel { false };
+            mock.externalCancel = &cancel;
+            mock.cancelAfterCalls.store(2);
+
+            mock.put("https://www.songsterr.com/api/meta/9002", 200,
+                     "{\"songId\":9002,\"title\":\"Cancel Test\",\"artist\":\"Band\",\"revisionId\":\"1\",\"image\":\"im\",\"tracks\":[{\"name\":\"G1\"},{\"name\":\"G2\"},{\"name\":\"G3\"},{\"name\":\"G4\"}]}");
+            for (int i = 0; i < 4; ++i)
+            {
+                mock.put("https://dqsljvtekg760.cloudfront.net/9002/1/im/" + std::to_string(i) + ".json",
+                         200, "{\"measures\":[]}");
+            }
+
+            omnitabs::SongsterrClientConfig cfg;
+            cfg.maxRetries = 0;
+            cfg.baseBackoffMs = 0;
+            cfg.maxConcurrentDownloads = 2;
+            omnitabs::SongsterrClient client(mock, cfg);
+
+            const auto res = client.fetchSongBundle(9002, &cancel);
+            expect(!res.ok);
+            expect(res.cancelled);
+            expect(res.errorCode == "CANCELLED");
+        }
+
+        beginTest("buildWebConversionPayloadJson splices raw JSON objects without double-escaping");
+        {
+            omnitabs::SongsterrFetchResult bundle;
+            bundle.ok = true;
+            bundle.songId = 455118;
+            bundle.revisionId = "999";
+            bundle.title = "Master of Puppets";
+            bundle.artist = "Metallica";
+            bundle.defaultTrack = 1;
+            bundle.metaJson = "{\"songId\":455118,\"title\":\"Master of Puppets\",\"tracks\":[{\"name\":\"Lead\"}]}";
+            bundle.rawTrackJsons = {
+                "{\"name\":\"Lead\",\"measures\":[{\"voices\":[]}]}",
+                "{\"name\":\"Bass\",\"measures\":[{\"voices\":[]}]}"
+            };
+
+            const auto payloadStr = omnitabs::SongsterrClient::buildWebConversionPayloadJson(bundle);
+            const auto parsed = juce::JSON::parse(payloadStr);
+            expect(parsed.isObject());
+            expect(parsed.getProperty("meta", juce::var()).isObject());
+            auto* arr = parsed.getProperty("rawTrackJsons", juce::var()).getArray();
+            expect(arr != nullptr && arr->size() == 2);
+            expect((*arr)[0].isObject());
+            expect((*arr)[0].getProperty("name", "").toString() == "Lead");
+            expect((*arr)[1].isObject());
+            expect((*arr)[1].getProperty("name", "").toString() == "Bass");
+        }
+
+        beginTest("formatTuningLabel, formatTrackSummaryLine & pickBestGuitarTrackIndex");
+        {
+            // Songsterr stores high-to-low MIDI pitches
+            expect(omnitabs::SongsterrClient::formatTuningLabel({ 64, 59, 55, 50, 45, 40 }) == "E Standard");
+            expect(omnitabs::SongsterrClient::formatTuningLabel({ 63, 58, 54, 49, 44, 39 }) == "Eb Standard");
+            expect(omnitabs::SongsterrClient::formatTuningLabel({ 64, 59, 55, 50, 45, 38 }) == "Drop D");
+            expect(omnitabs::SongsterrClient::formatTuningLabel({ 62, 57, 53, 48, 43, 36 }) == "Drop C");
+            expect(omnitabs::SongsterrClient::formatTuningLabel({ 64, 59, 55, 50, 45, 40, 35 }) == "7-String B Standard");
+            expect(omnitabs::SongsterrClient::formatTuningLabel({ 43, 38, 33, 28 }) == "Bass E Standard");
+
+            std::vector<omnitabs::SongsterrTrackSummary> tracks;
+            {
+                omnitabs::SongsterrTrackSummary t0;
+                t0.trackIndex = 0; t0.name = "Drums"; t0.isPercussion = true;
+                tracks.push_back(t0);
+                omnitabs::SongsterrTrackSummary t1;
+                t1.trackIndex = 1; t1.name = "Rhythm"; t1.instrument = "Distortion Guitar"; t1.instrumentId = 30;
+                t1.tuning = { 64, 59, 55, 50, 45, 38 }; t1.views = 500;
+                tracks.push_back(t1);
+                omnitabs::SongsterrTrackSummary t2;
+                t2.trackIndex = 2; t2.name = "Lead"; t2.instrument = "Overdriven Guitar"; t2.instrumentId = 29;
+                t2.tuning = { 64, 59, 55, 50, 45, 38 }; t2.views = 1200;
+                tracks.push_back(t2);
+                omnitabs::SongsterrTrackSummary t3;
+                t3.trackIndex = 3; t3.name = "Bass"; t3.instrument = "Electric Bass"; t3.instrumentId = 34;
+                t3.tuning = { 43, 38, 33, 26 };
+                tracks.push_back(t3);
+            }
+
+            const auto summary = omnitabs::SongsterrClient::formatTrackSummaryLine(tracks);
+            expect(summary.contains("2 Guitarras"));
+            expect(summary.contains("Bajo"));
+            expect(summary.contains("Drop D"));
+            // Default track 0 is drums -> pickBestGuitarTrackIndex picks Lead (highest views = track 2)
+            expectEquals(omnitabs::SongsterrClient::pickBestGuitarTrackIndex(tracks, 0), 2);
+            // Default track 1 is already a guitar -> respected
+            expectEquals(omnitabs::SongsterrClient::pickBestGuitarTrackIndex(tracks, 1), 1);
+        }
+    }
+};
+
 static OmniTabsSyncNoRegressionTests gOmniTabsSyncNoRegressionTests;
 static OmniTuneV050AuditTests gOmniTuneV050AuditTests;
 static StabilityAndRecoveryV050Tests gStabilityAndRecoveryV050Tests;
 static SongsterrImporterAndVideoPointsTests gSongsterrImporterAndVideoPointsTests;
 static CallbackTimingAndPerfV05Tests gCallbackTimingAndPerfV05Tests;
 static RigEngineSelectionAndTonexTests gRigEngineSelectionAndTonexTests;
+static SongsterrOptimizationV05Tests gSongsterrOptimizationV05Tests;
 } // namespace omnitube::tests

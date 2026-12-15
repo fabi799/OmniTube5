@@ -7,6 +7,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <string>
 #include <vector>
@@ -61,7 +62,10 @@ struct SongsterrClientConfig
 {
     int maxRetries = 2;
     int baseBackoffMs = 350;
+    int maxConcurrentDownloads = 4;
 };
+
+using SongsterrProgressCallback = std::function<void(int completed, int total, const juce::String& stage)>;
 
 class SongsterrClient
 {
@@ -72,6 +76,10 @@ public:
     [[nodiscard]] static std::optional<int64_t> extractSongIdFromInput(const std::string& input);
     [[nodiscard]] static std::string urlEncode(const std::string& value);
     [[nodiscard]] static juce::String buildFallbackUrl(int64_t songId);
+    [[nodiscard]] static juce::String formatTuningLabel(const std::vector<int>& tuning);
+    [[nodiscard]] static juce::String formatTrackSummaryLine(const std::vector<SongsterrTrackSummary>& tracks);
+    [[nodiscard]] static int pickBestGuitarTrackIndex(const std::vector<SongsterrTrackSummary>& tracks,
+                                                      int defaultTrack);
 
     [[nodiscard]] std::vector<SongsterrSearchResult> searchSongs(
         const juce::String& query,
@@ -81,7 +89,8 @@ public:
 
     [[nodiscard]] SongsterrFetchResult fetchSongBundle(
         int64_t songId,
-        const std::atomic<bool>* cancelFlag = nullptr);
+        const std::atomic<bool>* cancelFlag = nullptr,
+        const SongsterrProgressCallback& onProgress = {});
 
     // Serializes fetched Songsterr metadata + raw track JSONs for WebView2 conversion via songsterr.js.
     [[nodiscard]] static juce::String buildWebConversionPayloadJson(const SongsterrFetchResult& bundle);
