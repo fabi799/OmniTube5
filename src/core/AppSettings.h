@@ -33,6 +33,9 @@ struct AppSettingsData
     int windowY = -1;
     bool inspectorVisible = true;
     bool sidebarCollapsed = false;
+
+    // Active Rig VST3 engine preference ("amplitube5" | "tonex")
+    juce::String preferredRigEngine { "amplitube5" };
 };
 
 // Versioned atomic user settings stored in %LOCALAPPDATA%\OmniTube5\config\settings.json

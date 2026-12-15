@@ -3446,9 +3446,97 @@ public:
     }
 };
 
+class RigEngineSelectionAndTonexTests final : public juce::UnitTest
+{
+public:
+    RigEngineSelectionAndTonexTests() : juce::UnitTest("RigEngineSelectionAndTonexTests", "Rig") {}
+
+    void runTest() override
+    {
+        beginTest("AmpliTubeLocator infers RigEngineKind cleanly and round-trips engine keys");
+        {
+            expect(AmpliTubeLocator::inferEngineFromPluginId("TONEX") == RigEngineKind::tonex);
+            expect(AmpliTubeLocator::inferEngineFromPluginId("TONEX 2") == RigEngineKind::tonex);
+            expect(AmpliTubeLocator::inferEngineFromPluginId("tonex") == RigEngineKind::tonex);
+            expect(AmpliTubeLocator::inferEngineFromPluginId("AmpliTube 5") == RigEngineKind::ampliTube5);
+            expect(AmpliTubeLocator::inferEngineFromPluginId("") == RigEngineKind::ampliTube5);
+
+            expect(AmpliTubeLocator::engineKey(RigEngineKind::ampliTube5) == "amplitube5");
+            expect(AmpliTubeLocator::engineKey(RigEngineKind::tonex) == "tonex");
+            expect(AmpliTubeLocator::engineFromKey("tonex") == RigEngineKind::tonex);
+            expect(AmpliTubeLocator::engineFromKey("TONEX") == RigEngineKind::tonex);
+            expect(AmpliTubeLocator::engineFromKey("amplitube5") == RigEngineKind::ampliTube5);
+            expect(AmpliTubeLocator::engineFromKey("invalid") == RigEngineKind::ampliTube5);
+            expect(AmpliTubeLocator::engineDisplayName(RigEngineKind::tonex) == "TONEX");
+            expect(AmpliTubeLocator::engineDisplayName(RigEngineKind::ampliTube5) == "AmpliTube 5");
+        }
+
+        beginTest("AppSettings persists and normalizes preferredRigEngine (amplitube5 | tonex)");
+        {
+            ScopedTempDir tmp;
+            AppPaths paths(tmp.get());
+            AppSettings store(paths);
+
+            AppSettingsData data;
+            data.preferredRigEngine = "tonex";
+            expect(store.save(data));
+            const auto loadedTonex = store.load();
+            expect(loadedTonex.preferredRigEngine == "tonex");
+
+            data.preferredRigEngine = "invalid-engine";
+            expect(store.save(data));
+            const auto loadedFallback = store.load();
+            expect(loadedFallback.preferredRigEngine == "amplitube5");
+        }
+
+        beginTest("AmpliTubeLocator discovers synthetic AmpliTube 5.vst3 and TONEX.vst3 side-by-side read-only");
+        {
+            ScopedTempDir tmp;
+            const auto vstDir = tmp.get().getChildFile("VST3");
+            const auto ampBundle = vstDir.getChildFile("AmpliTube 5.vst3");
+            const auto tonexBundle = vstDir.getChildFile("TONEX.vst3");
+            expect(ampBundle.createDirectory());
+            expect(tonexBundle.createDirectory());
+
+            const auto info = AmpliTubeLocator::detectDefaultInstallation({}, vstDir, {});
+            expect(info.vst3Found);
+            expect(info.tonexVst3Found);
+            expect(info.anyVst3Found());
+            expect(info.getVst3Bundle(RigEngineKind::ampliTube5) == ampBundle);
+            expect(info.getVst3Bundle(RigEngineKind::tonex) == tonexBundle);
+        }
+
+        beginTest("SceneManager preserves distinct TONEX vs AmpliTube 5 pluginId for 1-click engine auto-switch");
+        {
+            ScopedTempDir tmp;
+            AppPaths paths(tmp.get());
+            SceneManager mgr(paths);
+
+            SceneRecord tonexRec;
+            tonexRec.name = "JCM800 Capture";
+            tonexRec.category = "Rock";
+            tonexRec.pluginId = "TONEX";
+            tonexRec.pluginManufacturer = "IK Multimedia";
+            tonexRec.pluginVersion = "2.3.1";
+
+            juce::MemoryBlock payload("tonex-opaque-state-651", 22);
+            juce::String err;
+            expect(mgr.saveScene(tonexRec, payload, err));
+
+            SceneRecord loaded;
+            juce::MemoryBlock loadedBytes;
+            expect(mgr.loadScene(tonexRec.sceneId, loaded, loadedBytes, err));
+            expect(loaded.pluginId == "TONEX");
+            expect(AmpliTubeLocator::inferEngineFromPluginId(loaded.pluginId) == RigEngineKind::tonex);
+            expect(loadedBytes == payload);
+        }
+    }
+};
+
 static OmniTabsSyncNoRegressionTests gOmniTabsSyncNoRegressionTests;
 static OmniTuneV050AuditTests gOmniTuneV050AuditTests;
 static StabilityAndRecoveryV050Tests gStabilityAndRecoveryV050Tests;
 static SongsterrImporterAndVideoPointsTests gSongsterrImporterAndVideoPointsTests;
 static CallbackTimingAndPerfV05Tests gCallbackTimingAndPerfV05Tests;
+static RigEngineSelectionAndTonexTests gRigEngineSelectionAndTonexTests;
 } // namespace omnitube::tests

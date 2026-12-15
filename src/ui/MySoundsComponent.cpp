@@ -32,8 +32,10 @@ void MySoundsComponent::ScenesListModel::paintListBoxItem(int rowNumber,
          << "  |  " << s.category
          << "  |  " << s.tuning
          << "  |  " << s.guitarName;
+    if (s.pluginId.isNotEmpty())
+        line << "  |  " << s.pluginId;
     if (s.pluginVersion.isNotEmpty())
-        line << "  |  v" << s.pluginVersion;
+        line << (s.pluginId.isNotEmpty() ? " v" : "  |  v") << s.pluginVersion;
     if (s.originalPresetHint.isNotEmpty())
         line << "  |  Preset: " << s.originalPresetHint;
 

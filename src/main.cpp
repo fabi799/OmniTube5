@@ -69,6 +69,10 @@ public:
             demoInfo.standaloneExecutable = juce::File("C:\\Program Files\\IK Multimedia\\AmpliTube 5\\AmpliTube 5.exe");
             demoInfo.vst3Found = true;
             demoInfo.vst3BundlePath = juce::File("C:\\Program Files\\Common Files\\VST3\\AmpliTube 5.vst3");
+            demoInfo.tonexStandaloneFound = true;
+            demoInfo.tonexStandaloneExecutable = juce::File("C:\\Program Files\\IK Multimedia\\TONEX\\TONEX.exe");
+            demoInfo.tonexVst3Found = true;
+            demoInfo.tonexVst3BundlePath = juce::File("C:\\Program Files\\Common Files\\VST3\\TONEX.vst3");
             demoInfo.presetsDirectoryFound = false;
 
             StartupDecision cleanStartup;

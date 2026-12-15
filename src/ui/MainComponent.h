@@ -77,6 +77,7 @@ private:
     void updateMuteVisualState();
     void updateControlStates();
 
+    bool handleLoadRigEngineVst3(RigEngineKind targetEngine);
     void handleLoadAmpliTubeVst3();
     void handleUnloadAmpliTubeVst3();
     void handleOpenPluginEditor();
@@ -114,6 +115,7 @@ private:
     juce::String rigStatusMessage;
     bool safeModeBannerVisible = false;
     int activeModuleIndex = kModRig;
+    RigEngineKind selectedRigEngine = RigEngineKind::ampliTube5;
 
     // UI dirty-check caches (avoid 30 Hz redundant repaints & driver queries while idle)
     std::optional<bool> lastRenderedMuted;
@@ -123,6 +125,8 @@ private:
     bool lastCtrlBypassed = false;
     bool lastCtrlSafeBanner = false;
     bool lastCtrlCanRestore = false;
+    RigEngineKind lastCtrlSelectedEngine = RigEngineKind::ampliTube5;
+    juce::String lastCtrlLoadedPluginName;
     juce::String lastCtrlStatusMsg;
     juce::String lastCompactTunerText;
     juce::Colour lastCompactTunerColour;
@@ -174,6 +178,8 @@ private:
     std::vector<std::unique_ptr<juce::TextButton>> favoriteSceneButtons;
     StudioKnob inputGainKnob { "ENTRADA DI", 0.0, 2.0, 0.01, 1.0, "x" };
     StudioKnob outputGainKnob { "SALIDA MASTER", 0.0, 1.5, 0.01, 0.25, "x" };
+    juce::Label rigEngineLabel;
+    juce::ComboBox rigEngineBox;
     juce::TextButton loadVst3Button;
     juce::TextButton openEditorButton;
     juce::TextButton unloadVst3Button;

@@ -67,7 +67,73 @@ juce::File findAmpliTubeVst3InDir(const juce::File& dir)
 
     return {};
 }
+
+juce::File findTonexStandaloneExeInDir(const juce::File& dir)
+{
+    if (!dir.isDirectory())
+        return {};
+
+    const auto exact = dir.getChildFile("TONEX.exe");
+    if (exact.existsAsFile())
+        return exact;
+
+    for (const auto& entry : juce::RangedDirectoryIterator(dir, false, "*.exe", juce::File::findFiles))
+    {
+        const auto candidate = entry.getFile();
+        const auto name = candidate.getFileName();
+        if (name.containsIgnoreCase("TONEX")
+            && !name.containsIgnoreCase("unins")
+            && !name.containsIgnoreCase("Editor")
+            && !name.containsIgnoreCase("Modeler")
+            && !name.containsIgnoreCase("Board"))
+        {
+            return candidate;
+        }
+    }
+
+    return {};
+}
+
+juce::File findTonexVst3InDir(const juce::File& dir)
+{
+    if (!dir.isDirectory())
+        return {};
+
+    const auto exact = dir.getChildFile("TONEX.vst3");
+    if (exact.exists())
+        return exact;
+
+    for (const auto& entry : juce::RangedDirectoryIterator(
+             dir, true, "*.vst3", juce::File::findFilesAndDirectories))
+    {
+        const auto candidate = entry.getFile();
+        if (candidate.getFileName().containsIgnoreCase("TONEX"))
+            return candidate;
+    }
+
+    return {};
+}
 } // namespace
+
+RigEngineKind AmpliTubeLocator::inferEngineFromPluginId(const juce::String& pluginId) noexcept
+{
+    return pluginId.containsIgnoreCase("TONEX") ? RigEngineKind::tonex : RigEngineKind::ampliTube5;
+}
+
+juce::String AmpliTubeLocator::engineDisplayName(RigEngineKind kind)
+{
+    return kind == RigEngineKind::tonex ? juce::String("TONEX") : juce::String("AmpliTube 5");
+}
+
+juce::String AmpliTubeLocator::engineKey(RigEngineKind kind)
+{
+    return kind == RigEngineKind::tonex ? juce::String("tonex") : juce::String("amplitube5");
+}
+
+RigEngineKind AmpliTubeLocator::engineFromKey(const juce::String& key) noexcept
+{
+    return key.trim().equalsIgnoreCase("tonex") ? RigEngineKind::tonex : RigEngineKind::ampliTube5;
+}
 
 AmpliTubeInstallationInfo AmpliTubeLocator::detectDefaultInstallation(
     const juce::File& customInstallDir,
@@ -76,7 +142,7 @@ AmpliTubeInstallationInfo AmpliTubeLocator::detectDefaultInstallation(
 {
     AmpliTubeInstallationInfo info;
 
-    // 1. Standalone executable
+    // 1. Standalone executable (AmpliTube 5)
     const juce::File defaultInstallDir("C:\\Program Files\\IK Multimedia\\AmpliTube 5");
     if (customInstallDir != juce::File())
         info.standaloneExecutable = findStandaloneExeInDir(customInstallDir);
@@ -84,15 +150,27 @@ AmpliTubeInstallationInfo AmpliTubeLocator::detectDefaultInstallation(
         info.standaloneExecutable = findStandaloneExeInDir(defaultInstallDir);
     info.standaloneFound = info.standaloneExecutable.existsAsFile();
 
-    // 2. VST3 bundle
+    // 2. VST3 bundles (AmpliTube 5 + optional TONEX)
     const juce::File defaultVst3Dir("C:\\Program Files\\Common Files\\VST3");
     if (customVst3Dir != juce::File())
+    {
         info.vst3BundlePath = findAmpliTubeVst3InDir(customVst3Dir);
+        info.tonexVst3BundlePath = findTonexVst3InDir(customVst3Dir);
+    }
     if (!info.vst3BundlePath.exists())
         info.vst3BundlePath = findAmpliTubeVst3InDir(defaultVst3Dir);
     info.vst3Found = info.vst3BundlePath.exists();
 
-    // 3. Personal presets directory (read-only)
+    if (!info.tonexVst3BundlePath.exists())
+        info.tonexVst3BundlePath = findTonexVst3InDir(defaultVst3Dir);
+    info.tonexVst3Found = info.tonexVst3BundlePath.exists();
+
+    // 3. Optional TONEX standalone executable (read-only)
+    const juce::File defaultTonexDir("C:\\Program Files\\IK Multimedia\\TONEX");
+    info.tonexStandaloneExecutable = findTonexStandaloneExeInDir(defaultTonexDir);
+    info.tonexStandaloneFound = info.tonexStandaloneExecutable.existsAsFile();
+
+    // 4. Personal presets directory (read-only)
     const auto presetsDir = (customPresetsDir != juce::File())
                                 ? customPresetsDir
                                 : AppPaths::getDefaultAmpliTubePresetsDirectory();

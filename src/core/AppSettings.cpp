@@ -12,6 +12,11 @@ juce::String normalizeUpdateChannel(const juce::String& raw)
         return lower;
     return "stable";
 }
+
+juce::String normalizeRigEngine(const juce::String& raw)
+{
+    return raw.trim().equalsIgnoreCase("tonex") ? juce::String("tonex") : juce::String("amplitube5");
+}
 } // namespace
 
 AppSettings::AppSettings(const AppPaths& paths)
@@ -94,6 +99,8 @@ AppSettingsData AppSettings::load() const
             data.inspectorVisible = static_cast<bool>(obj->getProperty("inspectorVisible"));
         if (obj->hasProperty("sidebarCollapsed"))
             data.sidebarCollapsed = static_cast<bool>(obj->getProperty("sidebarCollapsed"));
+        if (obj->hasProperty("preferredRigEngine"))
+            data.preferredRigEngine = normalizeRigEngine(obj->getProperty("preferredRigEngine").toString());
     }
 
     return data;
@@ -126,6 +133,7 @@ bool AppSettings::save(const AppSettingsData& data) const
     obj->setProperty("windowY", data.windowY);
     obj->setProperty("inspectorVisible", data.inspectorVisible);
     obj->setProperty("sidebarCollapsed", data.sidebarCollapsed);
+    obj->setProperty("preferredRigEngine", normalizeRigEngine(data.preferredRigEngine));
 
     return RecoveryJournal::writeAtomicTextFile(getSettingsFile(), juce::JSON::toString(juce::var(obj.release()), false));
 }

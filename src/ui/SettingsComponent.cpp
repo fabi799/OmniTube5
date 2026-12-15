@@ -695,6 +695,10 @@ void SettingsComponent::rebuildDiagnosticsText(const AudioTelemetrySnapshot& tel
          << "Carpeta de actualizaciones: " << appPaths.getUpdatesDir().getFullPathName() << "\n"
          << "AmpliTube 5 VST3 (solo lectura): "
          << (ampliTubeInfo.vst3Found ? ampliTubeInfo.vst3BundlePath.getFullPathName() : juce::String("No detectado")) << "\n"
+         << "TONEX VST3 (solo lectura): "
+         << (ampliTubeInfo.tonexVst3Found ? ampliTubeInfo.tonexVst3BundlePath.getFullPathName() : juce::String("No detectado")) << "\n"
+         << "TONEX Standalone (solo lectura): "
+         << (ampliTubeInfo.tonexStandaloneFound ? ampliTubeInfo.tonexStandaloneExecutable.getFullPathName() : juce::String("No detectado")) << "\n"
          << "Presets AmpliTube 5 (solo lectura): "
          << (ampliTubeInfo.presetsDirectoryFound ? ampliTubeInfo.presetsDirectory.getFullPathName() : juce::String("No detectado"));
 

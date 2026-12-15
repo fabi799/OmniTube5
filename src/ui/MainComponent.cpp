@@ -207,12 +207,55 @@ MainComponent::MainComponent(const AppPaths& paths,
     outputGainKnob.onValueChanged = [this](double v) { audioEngine.setOutputGainLinear(static_cast<float>(v)); };
     rigWorkspace.addAndMakeVisible(outputGainKnob);
 
-    loadVst3Button.setButtonText("Cargar AmpliTube 5 VST3");
+    selectedRigEngine = AmpliTubeLocator::engineFromKey(settingsData.preferredRigEngine);
+    if (!ampliTubeStatus.isVst3Found(selectedRigEngine))
+    {
+        const auto other = (selectedRigEngine == RigEngineKind::tonex) ? RigEngineKind::ampliTube5 : RigEngineKind::tonex;
+        if (ampliTubeStatus.isVst3Found(other))
+            selectedRigEngine = other;
+    }
+
+    rigEngineLabel.setText("Motor VST3:", juce::dontSendNotification);
+    rigEngineLabel.setFont(ds::monoFont(11.0f, true));
+    rigEngineLabel.setColour(juce::Label::textColourId, ds::color::kTextSecondary);
+    rigWorkspace.addAndMakeVisible(rigEngineLabel);
+
+    rigEngineBox.addItem(ampliTubeStatus.vst3Found ? "AmpliTube 5" : "AmpliTube 5 (no detectado)", 1);
+    rigEngineBox.addItem(ampliTubeStatus.tonexVst3Found ? "TONEX" : "TONEX (no detectado)", 2);
+    rigEngineBox.setSelectedId(selectedRigEngine == RigEngineKind::tonex ? 2 : 1, juce::dontSendNotification);
+    rigEngineBox.setTooltip(juce::String::fromUTF8(
+        "Elige el motor VST3 del Rig (AmpliTube 5 o TONEX, 1 plugin activo a la vez). Las escenas cambian automáticamente de motor."));
+    rigEngineBox.onChange = [this]
+    {
+        const auto chosen = (rigEngineBox.getSelectedId() == 2) ? RigEngineKind::tonex : RigEngineKind::ampliTube5;
+        if (chosen == selectedRigEngine)
+            return;
+        selectedRigEngine = chosen;
+        settingsData.preferredRigEngine = AmpliTubeLocator::engineKey(selectedRigEngine);
+        (void) appSettings.save(settingsData);
+        const auto engineName = AmpliTubeLocator::engineDisplayName(selectedRigEngine);
+        if (audioEngine.isPluginLoaded())
+        {
+            const auto loadedEngine = AmpliTubeLocator::inferEngineFromPluginId(audioEngine.getTelemetrySnapshot().pluginName);
+            if (loadedEngine != selectedRigEngine)
+                rigStatusMessage = "Motor seleccionado: " + engineName + ". Pulsa 'Cambiar a " + engineName + " VST3' o carga una escena.";
+        }
+        else
+        {
+            rigStatusMessage = ampliTubeStatus.isVst3Found(selectedRigEngine)
+                ? ("Motor listo: " + engineName + ". Pulsa 'Cargar " + engineName + " VST3' o elige una escena.")
+                : (engineName + ".vst3 no detectado en el equipo.");
+        }
+        updateControlStates();
+    };
+    rigWorkspace.addAndMakeVisible(rigEngineBox);
+
+    loadVst3Button.setButtonText("Cargar " + AmpliTubeLocator::engineDisplayName(selectedRigEngine) + " VST3");
     loadVst3Button.setColour(juce::TextButton::buttonColourId, ds::color::kSelection);
     loadVst3Button.onClick = [this] { handleLoadAmpliTubeVst3(); };
     rigWorkspace.addAndMakeVisible(loadVst3Button);
 
-    openEditorButton.setButtonText("Abrir editor AmpliTube (F2)");
+    openEditorButton.setButtonText("Abrir editor " + AmpliTubeLocator::engineDisplayName(selectedRigEngine) + " (F2)");
     openEditorButton.onClick = [this] { handleOpenPluginEditor(); };
     rigWorkspace.addAndMakeVisible(openEditorButton);
 
@@ -290,12 +333,12 @@ MainComponent::MainComponent(const AppPaths& paths,
     };
     rigInspector.addAndMakeVisible(autoRestoreLastSceneToggle);
 
-    standaloneHeaderLabel.setText("AMPLITUBE STANDALONE Y RUTAS", juce::dontSendNotification);
+    standaloneHeaderLabel.setText("STANDALONE Y RUTAS (IK MULTIMEDIA)", juce::dontSendNotification);
     standaloneHeaderLabel.setFont(ds::monoFont(11.0f, true));
     standaloneHeaderLabel.setColour(juce::Label::textColourId, ds::color::kTextSecondary);
     rigInspector.addAndMakeVisible(standaloneHeaderLabel);
 
-    launchStandaloneButton.setButtonText("Abrir AmpliTube Standalone");
+    launchStandaloneButton.setButtonText("Abrir " + AmpliTubeLocator::engineDisplayName(selectedRigEngine) + " Standalone");
     launchStandaloneButton.onClick = [this] { handleLaunchStandalone(); };
     rigInspector.addAndMakeVisible(launchStandaloneButton);
 
@@ -306,8 +349,8 @@ MainComponent::MainComponent(const AppPaths& paths,
     openInstallFolderButton.setButtonText(juce::String::fromUTF8("Carpeta instalación"));
     openInstallFolderButton.onClick = [this]
     {
-        if (ampliTubeStatus.standaloneFound)
-            ampliTubeStatus.standaloneExecutable.getParentDirectory().revealToUser();
+        if (ampliTubeStatus.isStandaloneFound(selectedRigEngine))
+            ampliTubeStatus.getStandaloneExe(selectedRigEngine).getParentDirectory().revealToUser();
     };
     rigInspector.addAndMakeVisible(openInstallFolderButton);
 
@@ -520,15 +563,20 @@ MainComponent::MainComponent(const AppPaths& paths,
     };
 
     ampliTubeStatusLabel.setText(
-        "Deteccion local (solo lectura): Standalone=" + juce::String(ampliTubeStatus.standaloneFound ? "OK" : "No")
-        + " | VST3=" + juce::String(ampliTubeStatus.vst3Found ? "OK" : "No")
-        + " | Presets=" + juce::String(ampliTubeStatus.presetsDirectoryFound ? "OK" : "No detectada")
+        "Deteccion local (solo lectura): AmpliTube 5 [VST3=" + juce::String(ampliTubeStatus.vst3Found ? "OK" : "No")
+        + " App=" + juce::String(ampliTubeStatus.standaloneFound ? "OK" : "No")
+        + "] | TONEX [VST3=" + juce::String(ampliTubeStatus.tonexVst3Found ? "OK" : "No")
+        + " App=" + juce::String(ampliTubeStatus.tonexStandaloneFound ? "OK" : "No")
+        + "] | Presets=" + juce::String(ampliTubeStatus.presetsDirectoryFound ? "OK" : "No")
         + " | v" + kVersionString + (kAsioCompiledIn ? " (WASAPI+ASIO)" : " (WASAPI)"),
         juce::dontSendNotification);
 
-    rigStatusMessage = ampliTubeStatus.vst3Found
-        ? juce::String::fromUTF8("Listo. Pulsa 'Cargar AmpliTube 5 VST3' o selecciona una escena en 'Mis sonidos'.")
-        : juce::String::fromUTF8("AmpliTube 5.vst3 no detectado. Configura rutas o verifica tu instalación.");
+    const auto initEngineName = AmpliTubeLocator::engineDisplayName(selectedRigEngine);
+    rigStatusMessage = ampliTubeStatus.isVst3Found(selectedRigEngine)
+        ? juce::String::fromUTF8("Listo. Pulsa 'Cargar ") + initEngineName
+          + juce::String::fromUTF8(" VST3' o selecciona una escena en 'Mis sonidos'.")
+        : juce::String::fromUTF8("No se detectó ") + initEngineName
+          + juce::String::fromUTF8(".vst3. Selecciona otro motor o verifica tu instalación.");
 
     refreshGuitarInputSelector();
     refreshRigSceneSelector();
@@ -541,7 +589,7 @@ MainComponent::MainComponent(const AppPaths& paths,
     if (startupDecision.mode == StartupMode::normal
         && settingsData.autoLoadLastSceneOnStartup
         && settingsData.lastUsedSceneId.isNotEmpty()
-        && ampliTubeStatus.vst3Found)
+        && ampliTubeStatus.anyVst3Found())
     {
         const auto sceneToRestore = settingsData.lastUsedSceneId;
         juce::MessageManager::callAsync([this, sceneToRestore] { handleLoadSceneById(sceneToRestore); });
@@ -614,61 +662,87 @@ void MainComponent::closePluginEditorWindow()
 
 void MainComponent::handleLoadAmpliTubeVst3()
 {
-    if (!ampliTubeStatus.vst3Found)
+    (void) handleLoadRigEngineVst3(selectedRigEngine);
+}
+
+bool MainComponent::handleLoadRigEngineVst3(RigEngineKind targetEngine)
+{
+    const auto engineName = AmpliTubeLocator::engineDisplayName(targetEngine);
+    if (!ampliTubeStatus.isVst3Found(targetEngine))
     {
-        rigStatusMessage = "No se ha detectado AmpliTube 5.vst3 en el equipo.";
+        rigStatusMessage = "No se ha detectado " + engineName + ".vst3 en el equipo.";
         updateControlStates();
-        return;
+        return false;
     }
 
     if (audioEngine.isSuspendedForExternalApp())
     {
         rigStatusMessage = "Recupera primero el dispositivo de audio antes de cargar el VST3.";
         updateControlStates();
-        return;
+        return false;
     }
 
     closePluginEditorWindow();
+    if (audioEngine.isPluginLoaded())
+    {
+        audioEngine.unloadVst3Plugin();
+        awaitingPluginValidation = false;
+        pendingValidationSceneId.clear();
+        activeSceneId.clear();
+        activeSceneName = "Ninguna";
+    }
 
     std::vector<juce::PluginDescription> descriptions;
     juce::String err;
     const auto workerExe = findScanWorkerExecutable();
+    const auto bundlePath = ampliTubeStatus.getVst3Bundle(targetEngine);
 
     bool scanned = false;
     if (workerExe.existsAsFile())
-        scanned = Vst3PluginHost::scanVst3InSubprocess(workerExe, ampliTubeStatus.vst3BundlePath, descriptions, err);
+        scanned = Vst3PluginHost::scanVst3InSubprocess(workerExe, bundlePath, descriptions, err);
     else
     {
         Vst3PluginHost fallbackScanner;
-        scanned = fallbackScanner.scanVst3File(ampliTubeStatus.vst3BundlePath, descriptions, err);
+        scanned = fallbackScanner.scanVst3File(bundlePath, descriptions, err);
     }
 
     if (!scanned || descriptions.empty())
     {
-        rigStatusMessage = "Error en escaneo VST3: " + err;
+        rigStatusMessage = "Error en escaneo VST3 (" + engineName + "): " + err;
         updateControlStates();
-        return;
+        return false;
     }
 
     const auto& desc = descriptions.front();
-    const juce::String sceneId = "amplitube-active-session";
+    const juce::String sceneId = (targetEngine == RigEngineKind::tonex)
+        ? juce::String("tonex-active-session")
+        : juce::String("amplitube-active-session");
 
     (void) recoveryJournal.beginCandidateAttempt(sceneId, desc.name, desc.version, "loadPlugin");
 
     if (!audioEngine.loadVst3Plugin(desc, err))
     {
         (void) recoveryJournal.recordAttemptFailure(err);
-        rigStatusMessage = "Error al cargar AmpliTube 5 VST3: " + err;
+        rigStatusMessage = "Error al cargar " + engineName + " VST3: " + err;
         updateControlStates();
-        return;
+        return false;
+    }
+
+    selectedRigEngine = targetEngine;
+    rigEngineBox.setSelectedId(selectedRigEngine == RigEngineKind::tonex ? 2 : 1, juce::dontSendNotification);
+    if (settingsData.preferredRigEngine != AmpliTubeLocator::engineKey(selectedRigEngine))
+    {
+        settingsData.preferredRigEngine = AmpliTubeLocator::engineKey(selectedRigEngine);
+        (void) appSettings.save(settingsData);
     }
 
     (void) recoveryJournal.updateAttemptStage("stabilizing");
     awaitingPluginValidation = true;
     pendingValidationSceneId = sceneId;
-    rigStatusMessage = juce::String::fromUTF8("AmpliTube 5 cargado (") + desc.version
+    rigStatusMessage = engineName + " cargado (" + desc.version
                      + juce::String::fromUTF8(") — esperando estabilización de audio...");
     updateControlStates();
+    return true;
 }
 
 void MainComponent::handleUnloadAmpliTubeVst3()
@@ -705,8 +779,12 @@ void MainComponent::handleOpenPluginEditor()
         return;
     }
 
+    const auto activeName = audioEngine.getTelemetrySnapshot().pluginName;
+    const auto titlePrefix = activeName.isNotEmpty()
+        ? activeName
+        : AmpliTubeLocator::engineDisplayName(selectedRigEngine);
     editorWindow = std::make_unique<PluginEditorWindow>(
-        juce::String::fromUTF8("AmpliTube 5 — Editor nativo (OmniTube 5)"),
+        titlePrefix + juce::String::fromUTF8(" — Editor nativo (OmniTube 5)"),
         editor,
         [this] { closePluginEditorWindow(); });
 }
@@ -796,10 +874,21 @@ void MainComponent::handleLoadSceneById(const juce::String& sceneId)
         return;
     }
 
-    if (!audioEngine.isPluginLoaded())
+    const auto requiredEngine = AmpliTubeLocator::inferEngineFromPluginId(rec.pluginId);
+    const auto requiredEngineName = AmpliTubeLocator::engineDisplayName(requiredEngine);
+    if (!ampliTubeStatus.isVst3Found(requiredEngine))
     {
-        handleLoadAmpliTubeVst3();
-        if (!audioEngine.isPluginLoaded())
+        rigStatusMessage = "Esta escena requiere " + requiredEngineName + ".vst3 (no detectado en el equipo).";
+        updateControlStates();
+        return;
+    }
+
+    const auto currentSnap = audioEngine.getTelemetrySnapshot();
+    const bool needsEngineSwitch = !audioEngine.isPluginLoaded()
+        || (AmpliTubeLocator::inferEngineFromPluginId(currentSnap.pluginName) != requiredEngine);
+    if (needsEngineSwitch)
+    {
+        if (!handleLoadRigEngineVst3(requiredEngine))
             return;
     }
 
@@ -851,10 +940,13 @@ void MainComponent::handleRestoreLastValidated()
         return;
     }
 
-    if (!audioEngine.isPluginLoaded())
+    const auto requiredEngine = AmpliTubeLocator::inferEngineFromPluginId(meta.pluginId);
+    const auto currentSnap = audioEngine.getTelemetrySnapshot();
+    const bool needsEngineSwitch = !audioEngine.isPluginLoaded()
+        || (AmpliTubeLocator::inferEngineFromPluginId(currentSnap.pluginName) != requiredEngine);
+    if (needsEngineSwitch)
     {
-        handleLoadAmpliTubeVst3();
-        if (!audioEngine.isPluginLoaded())
+        if (!handleLoadRigEngineVst3(requiredEngine))
             return;
     }
 
@@ -880,9 +972,10 @@ void MainComponent::handleRestoreLastValidated()
 
 void MainComponent::handleLaunchStandalone()
 {
-    if (!ampliTubeStatus.standaloneFound)
+    const auto engineName = AmpliTubeLocator::engineDisplayName(selectedRigEngine);
+    if (!ampliTubeStatus.isStandaloneFound(selectedRigEngine))
     {
-        rigStatusMessage = "AmpliTube 5 Standalone no detectado en el equipo.";
+        rigStatusMessage = engineName + " Standalone no detectado en el equipo.";
         updateControlStates();
         return;
     }
@@ -893,10 +986,10 @@ void MainComponent::handleLaunchStandalone()
     audioEngine.suspendForExternalApp();
 
     juce::String err;
-    if (!StandaloneLauncher::launchStandalone(ampliTubeStatus.standaloneExecutable, err))
-        rigStatusMessage = "Error al abrir AmpliTube 5 Standalone: " + err;
+    if (!StandaloneLauncher::launchStandalone(ampliTubeStatus.getStandaloneExe(selectedRigEngine), err))
+        rigStatusMessage = "Error al abrir " + engineName + " Standalone: " + err;
     else
-        rigStatusMessage = "Audio liberado y AmpliTube 5 Standalone lanzado. Al volver, pulsa 'Recuperar audio'.";
+        rigStatusMessage = "Audio liberado y " + engineName + " Standalone lanzado. Al volver, pulsa 'Recuperar audio'.";
     updateControlStates();
 }
 
@@ -928,6 +1021,7 @@ void MainComponent::updateControlStates()
     const bool suspended = audioEngine.isSuspendedForExternalApp();
     const bool bypassed = audioEngine.isPluginBypassed();
     const bool canRestore = startupDecision.hasLastKnownGood || startupDecision.hasPreviousValidated;
+    const juce::String loadedPluginName = loaded ? audioEngine.getTelemetrySnapshot().pluginName : juce::String();
 
     if (controlStatesInitialized
         && loaded == lastCtrlLoaded
@@ -935,6 +1029,8 @@ void MainComponent::updateControlStates()
         && bypassed == lastCtrlBypassed
         && safeModeBannerVisible == lastCtrlSafeBanner
         && canRestore == lastCtrlCanRestore
+        && selectedRigEngine == lastCtrlSelectedEngine
+        && loadedPluginName == lastCtrlLoadedPluginName
         && rigStatusMessage == lastCtrlStatusMsg)
     {
         return;
@@ -946,19 +1042,36 @@ void MainComponent::updateControlStates()
     lastCtrlBypassed = bypassed;
     lastCtrlSafeBanner = safeModeBannerVisible;
     lastCtrlCanRestore = canRestore;
+    lastCtrlSelectedEngine = selectedRigEngine;
+    lastCtrlLoadedPluginName = loadedPluginName;
     lastCtrlStatusMsg = rigStatusMessage;
+
+    const auto selectedName = AmpliTubeLocator::engineDisplayName(selectedRigEngine);
+    const auto loadedEngine = AmpliTubeLocator::inferEngineFromPluginId(loadedPluginName);
+    const auto activeEditorName = (loaded && loadedPluginName.isNotEmpty()) ? loadedPluginName : selectedName;
+    const bool canLoadOrSwitch = !suspended
+                              && ampliTubeStatus.isVst3Found(selectedRigEngine)
+                              && (!loaded || loadedEngine != selectedRigEngine);
 
     safeModeBanner.setVisible(safeModeBannerVisible);
     safeModeRestoreButton.setVisible(safeModeBannerVisible);
     safeModeContinueButton.setVisible(safeModeBannerVisible);
     safeModeRestoreButton.setEnabled(canRestore);
 
-    loadVst3Button.setEnabled(ampliTubeStatus.vst3Found && !loaded && !suspended);
+    if (!loaded)
+        loadVst3Button.setButtonText("Cargar " + selectedName + " VST3");
+    else if (loadedEngine != selectedRigEngine)
+        loadVst3Button.setButtonText("Cambiar a " + selectedName + " VST3");
+    else
+        loadVst3Button.setButtonText(selectedName + " cargado");
+
+    loadVst3Button.setEnabled(canLoadOrSwitch);
+    openEditorButton.setButtonText("Abrir editor " + activeEditorName + " (F2)");
     unloadVst3Button.setEnabled(loaded);
     openEditorButton.setEnabled(loaded);
     bypassVst3Toggle.setEnabled(loaded);
     saveSoundButton.setEnabled(loaded);
-    restoreSnapshotButton.setEnabled(!suspended && ampliTubeStatus.vst3Found);
+    restoreSnapshotButton.setEnabled(!suspended && ampliTubeStatus.anyVst3Found());
 
     quickBypassButton.setEnabled(loaded);
     quickBypassButton.setColour(juce::TextButton::buttonColourId,
@@ -966,9 +1079,10 @@ void MainComponent::updateControlStates()
     quickBypassButton.setColour(juce::TextButton::textColourOffId,
                                 (loaded && bypassed) ? ds::color::kBgInset : ds::color::kTextPrimary);
 
-    launchStandaloneButton.setEnabled(ampliTubeStatus.standaloneFound);
+    launchStandaloneButton.setButtonText("Abrir " + selectedName + " Standalone");
+    launchStandaloneButton.setEnabled(ampliTubeStatus.isStandaloneFound(selectedRigEngine));
     reclaimAudioButton.setEnabled(suspended);
-    openInstallFolderButton.setEnabled(ampliTubeStatus.standaloneFound);
+    openInstallFolderButton.setEnabled(ampliTubeStatus.isStandaloneFound(selectedRigEngine));
     openPresetsFolderButton.setEnabled(ampliTubeStatus.presetsDirectoryFound);
 
     if (rigStatusLabel.getText() != rigStatusMessage)
@@ -1078,7 +1192,10 @@ void MainComponent::timerCallback()
                                                           true,
                                                           err))
             {
-                rigStatusMessage = "AmpliTube 5 (" + latestTelemetry.pluginVersion
+                const auto validatedName = latestTelemetry.pluginName.isNotEmpty()
+                    ? latestTelemetry.pluginName
+                    : AmpliTubeLocator::engineDisplayName(selectedRigEngine);
+                rigStatusMessage = validatedName + " (" + latestTelemetry.pluginVersion
                                  + ") validado | Escena: " + activeSceneName
                                  + " | Latencia plugin: " + juce::String(latestTelemetry.pluginLatencySamples) + " muestras.";
             }
@@ -1126,15 +1243,19 @@ void MainComponent::timerCallback()
 
     if (latestTelemetry.pluginLoaded)
     {
+        const auto activePlugName = latestTelemetry.pluginName.isNotEmpty()
+            ? latestTelemetry.pluginName
+            : AmpliTubeLocator::engineDisplayName(selectedRigEngine);
         pluginPill.setStatus(
-            latestTelemetry.pluginBypassed ? "AmpliTube 5: BYPASS" : "AmpliTube 5: ACTIVO",
+            latestTelemetry.pluginBypassed ? (activePlugName + ": BYPASS") : (activePlugName + ": ACTIVO"),
             latestTelemetry.pluginBypassed ? StatusPill::State::warning : StatusPill::State::ok,
-            "Clic para abrir el editor nativo de AmpliTube 5 (F2)");
+            "Clic para abrir el editor nativo de " + activePlugName + " (F2)");
     }
     else
     {
-        pluginPill.setStatus("AmpliTube 5: Cargar VST3", StatusPill::State::neutral,
-                             "Clic para cargar AmpliTube 5 VST3");
+        const auto selectedName = AmpliTubeLocator::engineDisplayName(selectedRigEngine);
+        pluginPill.setStatus(selectedName + ": Cargar VST3", StatusPill::State::neutral,
+                             "Clic para cargar " + selectedName + " VST3");
     }
 
     const auto metroTel = audioEngine.getMetronomeTelemetry();
@@ -1210,7 +1331,9 @@ void MainComponent::timerCallback()
             cs.diPeakDb = static_cast<float>(math::linearToDbfs(latestTelemetry.diPeak));
             cs.pluginLoaded = latestTelemetry.pluginLoaded;
             cs.pluginBypassed = latestTelemetry.pluginBypassed;
-            cs.pluginName = latestTelemetry.pluginName.isNotEmpty() ? latestTelemetry.pluginName : juce::String("AmpliTube 5 VST3");
+            cs.pluginName = latestTelemetry.pluginName.isNotEmpty()
+                ? latestTelemetry.pluginName
+                : (AmpliTubeLocator::engineDisplayName(selectedRigEngine) + " VST3");
             cs.pluginVersion = latestTelemetry.pluginVersion;
             cs.pluginLatencySamples = latestTelemetry.pluginLatencySamples;
             cs.activeSceneName = activeSceneName;
@@ -1407,8 +1530,9 @@ void MainComponent::refreshRigSceneSelector()
         for (size_t i = 0; i < cachedRigScenes.size(); ++i)
         {
             const auto& sc = cachedRigScenes[i];
+            const bool isTonex = (AmpliTubeLocator::inferEngineFromPluginId(sc.pluginId) == RigEngineKind::tonex);
             juce::String label = (sc.favorite ? juce::String::fromUTF8("★ ") : juce::String())
-                               + sc.name + "  [" + sc.category + "]";
+                               + sc.name + "  [" + sc.category + (isTonex ? " | TONEX]" : "]");
             quickSceneBox.addItem(label, static_cast<int>(i) + 1);
             if (sc.sceneId == activeSceneId)
                 selectedIdx = static_cast<int>(i);
@@ -1497,8 +1621,9 @@ void MainComponent::showQuickScenePopupMenu()
         {
             if (sc.favorite)
             {
+                const bool isTonex = (AmpliTubeLocator::inferEngineFromPluginId(sc.pluginId) == RigEngineKind::tonex);
                 menu.addItem(itemId,
-                             juce::String::fromUTF8("★ ") + sc.name + "  [" + sc.category + "]",
+                             juce::String::fromUTF8("★ ") + sc.name + "  [" + sc.category + (isTonex ? " | TONEX]" : "]"),
                              true,
                              sc.sceneId == activeSceneId);
             }
@@ -1516,8 +1641,9 @@ void MainComponent::showQuickScenePopupMenu()
         {
             if (!sc.favorite)
             {
+                const bool isTonex = (AmpliTubeLocator::inferEngineFromPluginId(sc.pluginId) == RigEngineKind::tonex);
                 menu.addItem(itemId,
-                             sc.name + "  [" + sc.category + "]",
+                             sc.name + "  [" + sc.category + (isTonex ? " | TONEX]" : "]"),
                              true,
                              sc.sceneId == activeSceneId);
             }
@@ -1583,17 +1709,22 @@ void MainComponent::layoutRigWorkspace()
 
     b.removeFromTop(12);
 
-    // Primary VST3 Action Toolbar
-    auto actionRow = b.removeFromTop(34);
-    loadVst3Button.setBounds(actionRow.removeFromLeft(190));
-    actionRow.removeFromLeft(8);
-    openEditorButton.setBounds(actionRow.removeFromLeft(205));
-    actionRow.removeFromLeft(8);
+    // Primary VST3 Engine Selector & Action Toolbar (2 compact rows — zero clipping at 1024..2560 px)
+    auto engineRow = b.removeFromTop(32);
+    rigEngineLabel.setBounds(engineRow.removeFromLeft(82));
+    rigEngineBox.setBounds(engineRow.removeFromLeft(175));
+    engineRow.removeFromLeft(8);
+    loadVst3Button.setBounds(engineRow.removeFromLeft(195));
+    engineRow.removeFromLeft(8);
+    openEditorButton.setBounds(engineRow.removeFromLeft(195));
+
+    b.removeFromTop(8);
+    auto actionRow = b.removeFromTop(30);
     unloadVst3Button.setBounds(actionRow.removeFromLeft(125));
-    actionRow.removeFromLeft(10);
+    actionRow.removeFromLeft(8);
     bypassVst3Toggle.setBounds(actionRow.removeFromLeft(110));
     actionRow.removeFromLeft(8);
-    restoreSnapshotButton.setBounds(actionRow.removeFromLeft(180));
+    restoreSnapshotButton.setBounds(actionRow.removeFromLeft(190));
 
     b.removeFromTop(16);
 
