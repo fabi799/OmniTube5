@@ -3759,6 +3759,27 @@ public:
             // Default track 1 is already a guitar -> respected
             expectEquals(omnitabs::SongsterrClient::pickBestGuitarTrackIndex(tracks, 1), 1);
         }
+
+        beginTest("Songsterr HTTP 429 rate-limit message and bundle handling");
+        {
+            const auto msg429 = omnitabs::SongsterrClient::formatUserErrorMessage("HTTP_429");
+            expect(msg429.contains("429"));
+            expect(msg429.contains("Espera"));
+
+            ParallelMockHttp http;
+            http.put("https://www.songsterr.com/api/meta/269", 429, "Too Many Requests");
+
+            omnitabs::SongsterrClientConfig cfg;
+            cfg.maxRetries = 1;
+            cfg.baseBackoffMs = 0;
+            omnitabs::SongsterrClient client(http, cfg);
+
+            const auto res = client.fetchSongBundle(269);
+            expect(!res.ok);
+            expectEquals(res.errorCode, juce::String("HTTP_429"));
+            expect(res.errorMessage.contains("429"));
+            expect(res.errorMessage.contains("Espera"));
+        }
     }
 };
 

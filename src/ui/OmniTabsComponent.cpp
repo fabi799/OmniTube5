@@ -588,16 +588,6 @@ OmniTabsComponent::OmniTabsComponent(const AppPaths& paths,
     searchBox.onTextChange = [this] { refreshLibraryView(); };
     addAndMakeVisible(searchBox);
 
-    loadDemoButton.setButtonText("Demo 2P");
-    loadDemoButton.setTooltip(juce::String::fromUTF8("Cargar riff demo original (2 pistas: Lead Guitar + Bass)"));
-    loadDemoButton.onClick = [this] { loadDemoFixture(false); };
-    addAndMakeVisible(loadDemoButton);
-
-    loadQuartetButton.setButtonText("Demo 4P");
-    loadQuartetButton.setTooltip(juce::String::fromUTF8("Cargar cuarteto de prueba de mezclador (4 pistas: Lead + Rhythm + Bass + Drums)"));
-    loadQuartetButton.onClick = [this] { loadDemoFixture(true); };
-    addAndMakeVisible(loadQuartetButton);
-
     songsterrSearchButton.setButtonText("+ Songsterr");
     songsterrSearchButton.setTooltip(juce::String::fromUTF8("Buscar e importar tablaturas desde Songsterr (proveedor comunitario opcional)"));
     songsterrSearchButton.setColour(juce::TextButton::buttonColourId, ds::color::kAccentCopper.darker(0.35f));
@@ -2626,12 +2616,8 @@ void OmniTabsComponent::resized()
 
     // 1. Top bar (42 px)
     auto topBar = area.removeFromTop(42).reduced(8, 6);
-    searchBox.setBounds(topBar.removeFromLeft(190));
+    searchBox.setBounds(topBar.removeFromLeft(220));
     topBar.removeFromLeft(6);
-    loadDemoButton.setBounds(topBar.removeFromLeft(70));
-    topBar.removeFromLeft(4);
-    loadQuartetButton.setBounds(topBar.removeFromLeft(70));
-    topBar.removeFromLeft(4);
     songsterrSearchButton.setBounds(topBar.removeFromLeft(88));
     topBar.removeFromLeft(8);
 
@@ -2961,8 +2947,7 @@ void OmniTabsComponent::startSongsterrSearch(const juce::String& query)
                 content.setResults(results);
                 if (err.isNotEmpty() && results.empty())
                 {
-                    content.setBusy(false, juce::String::fromUTF8("Error buscando en Songsterr: ") + err
-                                               + juce::String::fromUTF8(". Usa 'Abrir en navegador'."));
+                    content.setBusy(false, omnitabs::SongsterrClient::formatUserErrorMessage(err));
                 }
                 else if (results.empty())
                 {
@@ -2976,7 +2961,9 @@ void OmniTabsComponent::startSongsterrSearch(const juce::String& query)
             }
 
             safeThis->updateStatus(err.isNotEmpty() && results.empty()
-                                       ? (juce::String::fromUTF8("Songsterr: ") + err)
+                                       ? (err == "HTTP_429"
+                                              ? omnitabs::SongsterrClient::formatUserErrorMessage(err)
+                                              : (juce::String::fromUTF8("Songsterr: ") + err))
                                        : (juce::String::fromUTF8("Songsterr: ") + juce::String(static_cast<int>(results.size())) + " resultados."));
         });
     });

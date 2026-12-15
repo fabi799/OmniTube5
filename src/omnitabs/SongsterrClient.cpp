@@ -88,6 +88,25 @@ juce::String SongsterrClient::buildFallbackUrl(int64_t songId)
     return "https://www.songsterr.com/a/wsa/tab-s" + juce::String(songId);
 }
 
+juce::String SongsterrClient::formatUserErrorMessage(const juce::String& errorCode)
+{
+    if (errorCode == "HTTP_429" || errorCode == "TRACK_HTTP_429")
+    {
+        return juce::String::fromUTF8(
+            "Songsterr limitó temporalmente las peticiones (HTTP 429). Espera 30-60 s e inténtalo de nuevo, o usa 'Abrir en navegador'.");
+    }
+
+    if (errorCode == "ERR_ACCESS_POLICY" || errorCode == "HTTP_403")
+    {
+        return juce::String::fromUTF8(
+            "Songsterr bloqueó la solicitud (ERR_ACCESS_POLICY / 403). Usa 'Abrir en navegador'.");
+    }
+
+    return juce::String::fromUTF8("Error consultando Songsterr (")
+           + errorCode
+           + juce::String::fromUTF8("). Usa 'Abrir en navegador'.");
+}
+
 juce::String SongsterrClient::formatTuningLabel(const std::vector<int>& tuning)
 {
     if (tuning.empty())
@@ -383,7 +402,9 @@ SongsterrHttpResponse SongsterrClient::getWithRetry(const std::string& url,
 
         if (config.baseBackoffMs > 0)
         {
-            const int delayMs = config.baseBackoffMs * (1 << std::min(attempt, 4)) + (attempt * 73);
+            const int delayMs = (lastResp.statusCode == 429)
+                                    ? (std::max(2500, config.baseBackoffMs * 6) * (attempt + 1))
+                                    : (config.baseBackoffMs * (1 << std::min(attempt, 4)) + (attempt * 73));
             sleepCancelableMs(delayMs, cancelFlag);
         }
     }
@@ -554,8 +575,10 @@ SongsterrFetchResult SongsterrClient::fetchSongBundle(int64_t songId,
         out.errorCode = metaResp.error.empty()
                             ? ("HTTP_" + juce::String(metaResp.statusCode))
                             : fromUtf8(metaResp.error);
-        out.errorMessage = juce::String::fromUTF8("Error descargando /api/meta/")
-                           + juce::String(songId) + " (" + out.errorCode + ")";
+        out.errorMessage = (metaResp.statusCode == 429)
+                               ? formatUserErrorMessage("HTTP_429")
+                               : (juce::String::fromUTF8("Error descargando /api/meta/")
+                                  + juce::String(songId) + " (" + out.errorCode + ")");
         return out;
     }
 
@@ -706,9 +729,11 @@ SongsterrFetchResult SongsterrClient::fetchSongBundle(int64_t songId,
                         firstErrorCode = trResp.error.empty()
                                              ? ("TRACK_HTTP_" + juce::String(trResp.statusCode))
                                              : fromUtf8(trResp.error);
-                        firstErrorMessage = juce::String::fromUTF8("Error descargando pista ")
-                                            + juce::String(static_cast<int>(jobIdx) + 1)
-                                            + " desde CloudFront (" + firstErrorCode + ")";
+                        firstErrorMessage = (trResp.statusCode == 429)
+                                                ? formatUserErrorMessage("TRACK_HTTP_429")
+                                                : (juce::String::fromUTF8("Error descargando pista ")
+                                                   + juce::String(static_cast<int>(jobIdx) + 1)
+                                                   + " desde CloudFront (" + firstErrorCode + ")");
                     }
                 }
                 abortFlag.store(true, std::memory_order_relaxed);

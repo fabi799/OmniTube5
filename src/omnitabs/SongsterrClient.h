@@ -76,6 +76,7 @@ public:
     [[nodiscard]] static std::optional<int64_t> extractSongIdFromInput(const std::string& input);
     [[nodiscard]] static std::string urlEncode(const std::string& value);
     [[nodiscard]] static juce::String buildFallbackUrl(int64_t songId);
+    [[nodiscard]] static juce::String formatUserErrorMessage(const juce::String& errorCode);
     [[nodiscard]] static juce::String formatTuningLabel(const std::vector<int>& tuning);
     [[nodiscard]] static juce::String formatTrackSummaryLine(const std::vector<SongsterrTrackSummary>& tracks);
     [[nodiscard]] static int pickBestGuitarTrackIndex(const std::vector<SongsterrTrackSummary>& tracks,

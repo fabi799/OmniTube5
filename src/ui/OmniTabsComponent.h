@@ -190,8 +190,6 @@ private:
 
     // Top bar
     juce::TextEditor searchBox;
-    juce::TextButton loadDemoButton;
-    juce::TextButton loadQuartetButton;
     juce::TextButton songsterrSearchButton;
     juce::ComboBox trackBox;
     juce::TextButton layoutToggleButton;
