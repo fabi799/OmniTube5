@@ -254,6 +254,10 @@
     if (!api || !api.player || !api.player.output) return false;
     if (typeof api.player.output.updatePosition !== "function") return false;
     if (!api.player.output.handler) {
+      // Strictly passive handler: YouTube / Local Audio is the sole master clock.
+      // Explicit user seeks and play/pause go through OmniTabsBridge.seekMs/play/pause,
+      // so alphaTab internals (updateSyncPoints, set handler, checkForFinish) can NEVER
+      // trigger ytPlayer.seekTo() / pauseVideo() feedback loops.
       api.player.output.handler = {
         get backingTrackDuration() {
           try {
@@ -265,47 +269,23 @@
               }
             }
           } catch (_) {}
-          return lastExternalDurationMs;
+          return Math.max(lastExternalDurationMs, lastYtRawMs + 5000.0, 600000.0);
         },
         get playbackRate() {
           return currentSpeed;
         },
         set playbackRate(v) {
           currentSpeed = Math.max(0.25, Math.min(2.0, Number(v) || 1.0));
-          if (currentMode === "youtubeIframe" && ytPlayer && typeof ytPlayer.setPlaybackRate === "function") {
-            try { ytPlayer.setPlaybackRate(currentSpeed); } catch (_) {}
-          }
         },
         get masterVolume() {
           return lastExternalVolume;
         },
         set masterVolume(v) {
           lastExternalVolume = Math.max(0.0, Math.min(1.0, Number(v) || 0.85));
-          if (currentMode === "youtubeIframe" && ytPlayer && typeof ytPlayer.setVolume === "function") {
-            try { ytPlayer.setVolume(Math.round(lastExternalVolume * 100)); } catch (_) {}
-          }
         },
-        seekTo(timeMs) {
-          const target = Math.max(0, Number(timeMs) || 0);
-          if (currentMode === "youtubeIframe" && !syncingFromExternalMedia && ytPlayer && typeof ytPlayer.seekTo === "function") {
-            try {
-              lastYtRawMs = target;
-              lastYtPerfMs = performance.now();
-              ytPlayer.seekTo(target / 1000.0, true);
-              updateExternalOutputPosition(target);
-            } catch (_) {}
-          }
-        },
-        play() {
-          if (currentMode === "youtubeIframe" && !syncingFromExternalMedia && ytPlayer && typeof ytPlayer.playVideo === "function") {
-            try { ytPlayer.playVideo(); } catch (_) {}
-          }
-        },
-        pause() {
-          if (currentMode === "youtubeIframe" && !syncingFromExternalMedia && ytPlayer && typeof ytPlayer.pauseVideo === "function") {
-            try { ytPlayer.pauseVideo(); } catch (_) {}
-          }
-        }
+        seekTo() {},
+        play() {},
+        pause() {}
       };
     }
     return true;
@@ -438,7 +418,6 @@
           if (st === 1) {
             ytStatePill.textContent = "Reproduciendo";
             attachExternalMediaHandler();
-            reapplyCachedSyncPoints();
             if (ytPlayer && typeof ytPlayer.getCurrentTime === "function") {
               lastYtRawMs = ytPlayer.getCurrentTime() * 1000.0;
               lastYtPerfMs = performance.now();
@@ -454,6 +433,7 @@
             emitToNative("youtubeState", { state: "paused" });
           } else if (st === 3) {
             ytStatePill.textContent = "Buffering";
+            stopYtPolling();
             emitToNative("youtubeState", { state: "buffering" });
           } else if (st === 0) {
             ytStatePill.textContent = "Fin";
