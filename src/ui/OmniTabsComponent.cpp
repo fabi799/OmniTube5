@@ -445,8 +445,6 @@ OmniTabsComponent::OmniTabsComponent(const AppPaths& paths,
       library(paths),
       soundFontManager(paths, locateOmniTabsAssetsDir())
 {
-    library.load();
-
     // Top bar
     searchBox.setTextToShowWhenEmpty(juce::String::fromUTF8("Buscar canción, artista o cola..."), ds::color::kTextMuted);
     searchBox.onTextChange = [this] { refreshLibraryView(); };
@@ -993,18 +991,24 @@ OmniTabsComponent::OmniTabsComponent(const AppPaths& paths,
     timeReadoutLabel.setColour(juce::Label::textColourId, ds::color::kTextPrimary);
     addAndMakeVisible(timeReadoutLabel);
 
-    statusLabel.setText(juce::String::fromUTF8("OmniTabs listo. Banco activo: ") + soundFontManager.getActiveSoundFont().displayName,
+    statusLabel.setText(juce::String::fromUTF8("OmniTabs listo."),
                         juce::dontSendNotification);
     statusLabel.setFont(ds::uiFont(11.5f));
     statusLabel.setColour(juce::Label::textColourId, ds::color::kTextMuted);
     addAndMakeVisible(statusLabel);
 
-    refreshSoundFontSelector();
-    refreshSoundFontDiagnostics();
-    refreshLibraryView();
-    refreshSceneAssociations();
     refreshSyncPointsLabel();
     setRightPanelTab(RightPanelTab::mixer);
+}
+
+void OmniTabsComponent::ensureLibraryLoaded()
+{
+    if (libraryLoaded)
+        return;
+
+    libraryLoaded = true;
+    library.load();
+    refreshLibraryView();
 }
 
 OmniTabsComponent::~OmniTabsComponent()
@@ -1022,10 +1026,13 @@ OmniTabsComponent::~OmniTabsComponent()
 void OmniTabsComponent::onModuleActivated(bool headlessCaptureMode)
 {
     moduleActive = true;
+    ensureLibraryLoaded();
     soundFontManager.setBundledAssetsDir(locateOmniTabsAssetsDir());
     refreshSoundFontSelector();
     refreshSoundFontDiagnostics();
     refreshSceneAssociations();
+    statusLabel.setText(juce::String::fromUTF8("OmniTabs listo. Banco activo: ") + soundFontManager.getActiveSoundFont().displayName,
+                        juce::dontSendNotification);
     if (!headlessCaptureMode)
         ensureWebViewCreated();
     // Performance optimization (v0.5.0): only run 20 Hz timer when syncing local audio playback

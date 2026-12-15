@@ -1,24 +1,25 @@
 # HANDOFF — OmniTube 5
 
-- **Fecha de última actualización**: 2026-12-10
+- **Fecha de última actualización**: 2026-12-15
 - **Versión base consolidada**: **`0.5.0`** (definida en `VERSION`, `main` y `release/0.5` intactos en `e41d862`)
-- **Rama activa de desarrollo**: **`feat/omnitabs-songsterr`** (`OT-16`, `ADR-0007`, integración opcional Songsterr — Opción A sin SQLite)
+- **Rama activa de desarrollo**: **`feat/v0.5-perf-opt`** (`PERF-051`, optimización de rendimiento puro + instrumentación RT lock-free sobre `5fb7dab` = `v0.5.0 + Songsterr`, sin IA ni automatización de escenas)
 - **Ramas, etiquetas y punto de recuperación**:
-  - Etiqueta Git anotada **`v0.5.0`** y rama de mantenimiento **`release/0.5`** intactas en `origin` (`https://github.com/fabi799/OmniTube5.git`, privado).
+  - Etiqueta Git anotada **`v0.5.0`** y rama de mantenimiento **`release/0.5`** intactas en `origin` (`https://github.com/fabi799/OmniTube5.git`, privado, `e41d862`).
+  - Rama experimental de IA archivada en **`exp/ai-v0.7-test`** (`1d5c1b8`, subida a `origin`); entorno local `E:\OmniTube5_AI` (~3 GB) eliminado del SSD a petición del usuario.
   - Rama `pre-redesign-backup` conservada intacta en `dd434c7`.
   - GitHub Release `v0.5.0` publicada (marcada `--prerelease` por pruebas físicas pendientes) con `OmniTube5-0.5.0-win-x64-installer.zip`, `OmniTube5-0.5.0-win-x64-portable.zip`, `SHA256SUMS.txt` y `update-manifest.json`.
 - **Estado global**:
-  - Integración opcional **Songsterr en OmniTabs (Opción A, sin SQLite)** (`OT-16`, `ADR-0007`) **implementada y verificada offline** en `feat/omnitabs-songsterr`:
-    - `src/omnitabs/SongsterrHttpClient.{h,cpp}` (`WinHttpSongsterrClient` endurecido: HTTPS obligatorio, allowlist de hosts, cota 16 MB, cancelación cooperativa, `Winhttp.lib`).
-    - `src/omnitabs/SongsterrClient.{h,cpp}` (UTF-8 seguro, backoff cancelable, guardas `isBlocked`/`hasPlayer`/`tracks`/`ERR_ACCESS_POLICY`, fallback CDN y parser `video-points` -> `SyncMap` + YouTube ID).
-    - `SongLibrary::findBySongsterrId` (caché local 0-HTTP sin cambiar `schemaVersion=2`), `assets/omnitabs/vendor/songsterr.js` (MIT) + `window.OmniTabsBridge.convertSongsterrBundleUrl(...)` y ventana no modal `SongsterrSearchWindow` (`+ Songsterr`).
-    - `/PruebaIntegracion/` excluido en `.gitignore`.
-  - **Compilación Release ASIO (`feat/omnitabs-songsterr`)**: **VERDE (`0` errores)**; `build/Release/omnitabs_assets/vendor/songsterr.js` desplegado.
-  - **Pruebas automatizadas (`OmniTube5Tests` Release)**: **71/71 suites PASS (`2.70 s`, 0 fallos)** (66 existentes + 5 sub-suites offline `SongsterrImporterAndVideoPointsTests`).
-  - **Regresión VST3 real (`OmniTube5Vst3Probe.exe`)**: **PASS** contra `AmpliTube 5.vst3` v5.10.9 (`deltaRMS = 0.00 dB`).
-  - **Rendimiento Release x64**: `BootMs = 1606 ms`, `IdleCpu = 0.19 %`, `WS = 137.66 MB`, `PrivRAM = 159.75 MB`, `VRAM Dedicada = 58.27 MB`, `VRAM Compartida = 3.79 MB`.
-  - **E2E Instalador + Copia de seguridad**: instalación + reinstalación `0.5.0` con rollback y preservación de `%LOCALAPPDATA%\OmniTube5\` PASS; `scripts/backup-userdata.ps1` backup+restore PASS.
-- **Próxima fase (NO iniciada todavía)**:
-  - Crear rama de desarrollo (`develop` o ramas de funcionalidad) antes de comenzar nuevas especificaciones de IA local (`docs/specs/next/`). No desarrollar nuevas funcionalidades en `release/0.5`.
+  - **Optimización de rendimiento puro (`PERF-051`) VERIFIED offline/GUI en `feat/v0.5-perf-opt`** (informe completo en `docs/performance/BENCHMARK_V0.5_PERF.md`):
+    - **Arranque diferido**: `MySoundsComponent::ensureLoaded()` (evita escaneo recursivo de presets AmpliTube/OneDrive al arrancar), `OmniTabsComponent::ensureLibraryLoaded()`, y `AudioEngine::initialiseDefaultDevice()` (fast-path UMC + solo `ASIO`/`Windows Audio` sin doble escaneo).
+    - **Reposo UI 30 Hz**: caché de nombres de canales en `AudioEngine` (fuera de RT), dirty-checking de `MUTE`/controles/`compactTunerButton`/`StatusPill`, short-circuit de `OmniTune` en silencio, throttling en `Ajustes` y fast-path de silencio digital (`< -100 dBFS`) en `OmniTuneEngine`.
+    - **Instrumentación RT lock-free**: `AudioEngine::getCallbackTimingStats()` (`p50`/`p95`/`p99`/`max`/overruns) visible en `Ajustes -> General y Diagnóstico`.
+  - **Compilación Release ASIO (`feat/v0.5-perf-opt`)**: **VERDE (`0` errores, `0` warnings nuevos)**.
+  - **Pruebas automatizadas (`OmniTube5Tests` Release)**: **73/73 suites PASS (`2.78 s`, 0 fallos)** — incluye `CallbackTimingAndPerfV05Tests` (`64/128/256/512` @ `48 kHz` + soak `20,000` bloques `~106.7 s`: `p50=2.50 µs`, `p99=4.80 µs`, **`0` overruns**, `0` no finitos).
+  - **Regresión VST3 real (`OmniTube5Vst3Probe.exe`)**: **PASS** contra `AmpliTube 5.vst3` v`5.11.0` (`deltaRMS = 0.00 dB`).
+  - **Comparativa Release x64 (`scripts/benchmark-v05.ps1`, 3 repeticiones, ANTES `5fb7dab` -> DESPUÉS `feat/v0.5-perf-opt`)**:
+    - `BootMs` mediana: `2708.6 ms -> 2456.2 ms` (**`-252.4 ms` / `-9.3 %`**, máx `-16.8 %`, mín `2109.0 ms`).
+    - `IdleCpu` mediana (10 s): `0.30 % -> 0.27 %` (**`-10.0 %`**).
+    - `WorkingSet`: `128.93 MB -> 127.31 MB` (`-1.62 MB`) | `PrivateRAM`: `155.06 MB -> 154.08 MB` (`-0.98 MB`) | `VRAM Ded`: `56.70 MB` | `MinCpu`: `0.05 %` (mín `0.02 %`).
+  - **Integración opcional Songsterr (`OT-16`, `ADR-0007`)** preservada íntegramente en la base (`5fb7dab`).
 - **Pendiente de validación física por el usuario**:
-  - Pruebas físicas con **Behringer UMC204HD** + **Squier Affinity Stratocaster HSS** + **AmpliTube 5** y evaluación auditiva humana de `MS_Basic.sf3` / `FluidR3Mono_GM.sf3` y mezclador en `dist\stable\OmniTube5.exe`.
+  - Pruebas físicas con **Behringer UMC204HD** + **Squier Affinity Stratocaster HSS** + **AmpliTube 5** y evaluación auditiva humana de `MS_Basic.sf3` / `FluidR3Mono_GM.sf3` y mezclador.

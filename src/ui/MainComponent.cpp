@@ -582,14 +582,18 @@ void MainComponent::selectModule(int index, bool persist, bool headlessCapture)
 
     if (activeModuleIndex == kModRig)
         refreshRigSceneSelector();
+    else if (activeModuleIndex == kModSounds)
+        mySoundsComponent.ensureLoaded();
 
     // Immediate refresh for newly exposed Settings tab
     if (activeModuleIndex == kModSettings)
     {
+        settingsSyncTickCounter = 0;
         settingsComponent.syncFromState(settingsData,
                                         audioEngine.getAvailableInputChannelNames(),
                                         audioEngine.getGuitarInputChannel(),
-                                        latestTelemetry);
+                                        latestTelemetry,
+                                        audioEngine.getCallbackTimingStats());
     }
 
     resized();
@@ -770,7 +774,8 @@ void MainComponent::handleSaveSoundAsScene()
     activeSceneName = rec.name;
     settingsData.lastUsedSceneId = rec.sceneId;
     (void) appSettings.save(settingsData);
-    mySoundsComponent.refreshScenes();
+    if (mySoundsComponent.isLoaded())
+        mySoundsComponent.refreshScenes();
     refreshRigSceneSelector();
 
     rigStatusMessage = "Escena '" + rec.name + "' guardada ("
@@ -824,7 +829,8 @@ void MainComponent::handleLoadSceneById(const juce::String& sceneId)
     (void) sceneManager.touchLastUsed(rec.sceneId);
     settingsData.lastUsedSceneId = rec.sceneId;
     (void) appSettings.save(settingsData);
-    mySoundsComponent.refreshScenes();
+    if (mySoundsComponent.isLoaded())
+        mySoundsComponent.refreshScenes();
     refreshRigSceneSelector();
 
     rigStatusMessage = "Escena '" + rec.name + "' restaurada (" + juce::String(static_cast<int>(stateBytes.getSize()))
@@ -905,6 +911,10 @@ void MainComponent::handleReclaimAudio()
 void MainComponent::updateMuteVisualState()
 {
     const bool muted = audioEngine.isEmergencyMuted();
+    if (lastRenderedMuted.has_value() && *lastRenderedMuted == muted)
+        return;
+
+    lastRenderedMuted = muted;
     emergencyMuteButton.setButtonText(muted ? "MUTE ACTIVO" : "MUTE");
     emergencyMuteButton.setColour(juce::TextButton::buttonColourId,
                                   muted ? ds::color::kErrorRed : ds::color::kBgElevated);
@@ -917,11 +927,31 @@ void MainComponent::updateControlStates()
     const bool loaded = audioEngine.isPluginLoaded();
     const bool suspended = audioEngine.isSuspendedForExternalApp();
     const bool bypassed = audioEngine.isPluginBypassed();
+    const bool canRestore = startupDecision.hasLastKnownGood || startupDecision.hasPreviousValidated;
+
+    if (controlStatesInitialized
+        && loaded == lastCtrlLoaded
+        && suspended == lastCtrlSuspended
+        && bypassed == lastCtrlBypassed
+        && safeModeBannerVisible == lastCtrlSafeBanner
+        && canRestore == lastCtrlCanRestore
+        && rigStatusMessage == lastCtrlStatusMsg)
+    {
+        return;
+    }
+
+    controlStatesInitialized = true;
+    lastCtrlLoaded = loaded;
+    lastCtrlSuspended = suspended;
+    lastCtrlBypassed = bypassed;
+    lastCtrlSafeBanner = safeModeBannerVisible;
+    lastCtrlCanRestore = canRestore;
+    lastCtrlStatusMsg = rigStatusMessage;
 
     safeModeBanner.setVisible(safeModeBannerVisible);
     safeModeRestoreButton.setVisible(safeModeBannerVisible);
     safeModeContinueButton.setVisible(safeModeBannerVisible);
-    safeModeRestoreButton.setEnabled(startupDecision.hasLastKnownGood || startupDecision.hasPreviousValidated);
+    safeModeRestoreButton.setEnabled(canRestore);
 
     loadVst3Button.setEnabled(ampliTubeStatus.vst3Found && !loaded && !suspended);
     unloadVst3Button.setEnabled(loaded);
@@ -1013,7 +1043,15 @@ void MainComponent::timerCallback()
     }
 
     latestTelemetry = audioEngine.getTelemetrySnapshot();
-    refreshGuitarInputSelector();
+    if (latestTelemetry.deviceName != lastKnownDeviceName
+        || latestTelemetry.deviceOpen != lastKnownDeviceOpen
+        || latestTelemetry.selectedGuitarInputChannel != lastKnownInputChannel)
+    {
+        lastKnownDeviceName = latestTelemetry.deviceName;
+        lastKnownDeviceOpen = latestTelemetry.deviceOpen;
+        lastKnownInputChannel = latestTelemetry.selectedGuitarInputChannel;
+        refreshGuitarInputSelector();
+    }
     updateMuteVisualState();
 
     // Stabilization validation gate outside the audio callback (§32.1)
@@ -1110,8 +1148,20 @@ void MainComponent::timerCallback()
     diMeter.updateLevel(latestTelemetry.diRms, latestTelemetry.diPeak, latestTelemetry.diClipped);
     outMeter.updateLevel(latestTelemetry.outRms, latestTelemetry.outPeak, latestTelemetry.outClipped);
 
-    // 3. Poll OmniTune (lightweight lock-free DI ring read)
-    const auto tunerReading = omniTuneEngine.pollFromAudioEngine(audioEngine, settingsData.lowPowerVisualMode ? 0.1 : (1.0 / 30.0));
+    // 3. Poll OmniTune (skip ring-copy + biquads on silence when hidden on non-tuner tabs)
+    const bool activeTabNeedsTuner = (activeModuleIndex == kModTuner
+                                   || activeModuleIndex == kModHome
+                                   || activeModuleIndex == kModToneLab
+                                   || activeModuleIndex == kModStudio);
+    tuner::TunerReading tunerReading;
+    if (activeTabNeedsTuner
+        || latestTelemetry.diPeak >= 0.0005f
+        || lastCompactTunerText != "OmniTune: --")
+    {
+        tunerReading = omniTuneEngine.pollFromAudioEngine(
+            audioEngine, settingsData.lowPowerVisualMode ? 0.1 : (1.0 / 30.0));
+    }
+
     if (tunerReading.hasPitch)
     {
         std::ostringstream toss;
@@ -1120,16 +1170,31 @@ void MainComponent::timerCallback()
              << std::fixed << std::setprecision(1) << tunerReading.smoothedCents << "ct"
              << (tunerReading.inTune ? " [OK]" : "");
         const auto txt = juce::String(toss.str());
-        if (compactTunerButton.getButtonText() != txt)
+        const auto col = tunerReading.inTune ? ds::color::kOkGreen : ds::color::kAccentCopperHi;
+        if (lastCompactTunerText != txt)
+        {
+            lastCompactTunerText = txt;
             compactTunerButton.setButtonText(txt);
-        compactTunerButton.setColour(juce::TextButton::textColourOffId,
-                                     tunerReading.inTune ? ds::color::kOkGreen : ds::color::kAccentCopperHi);
+        }
+        if (lastCompactTunerColour != col)
+        {
+            lastCompactTunerColour = col;
+            compactTunerButton.setColour(juce::TextButton::textColourOffId, col);
+        }
     }
     else
     {
-        if (compactTunerButton.getButtonText() != "OmniTune: --")
-            compactTunerButton.setButtonText("OmniTune: --");
-        compactTunerButton.setColour(juce::TextButton::textColourOffId, ds::color::kTextSecondary);
+        static const juce::String kEmptyTuner { "OmniTune: --" };
+        if (lastCompactTunerText != kEmptyTuner)
+        {
+            lastCompactTunerText = kEmptyTuner;
+            compactTunerButton.setButtonText(kEmptyTuner);
+        }
+        if (lastCompactTunerColour != ds::color::kTextSecondary)
+        {
+            lastCompactTunerColour = ds::color::kTextSecondary;
+            compactTunerButton.setColour(juce::TextButton::textColourOffId, ds::color::kTextSecondary);
+        }
     }
 
     // 4. Update ONLY the active visible module (§13.1 zero wasted CPU on hidden tabs!)
@@ -1190,10 +1255,15 @@ void MainComponent::timerCallback()
             studioAndTheoryComponent.updateLiveState(latestTelemetry, tunerReading);
             break;
         case kModSettings:
-            settingsComponent.syncFromState(settingsData,
-                                            audioEngine.getAvailableInputChannelNames(),
-                                            audioEngine.getGuitarInputChannel(),
-                                            latestTelemetry);
+            if (++settingsSyncTickCounter >= 6)
+            {
+                settingsSyncTickCounter = 0;
+                settingsComponent.syncFromState(settingsData,
+                                                audioEngine.getAvailableInputChannelNames(),
+                                                audioEngine.getGuitarInputChannel(),
+                                                latestTelemetry,
+                                                audioEngine.getCallbackTimingStats());
+            }
             break;
         default:
             break;

@@ -110,6 +110,10 @@ void AudioEngine::setGuitarInputChannel(int hwChannelIndex)
     if (auto* dev = deviceManager.getCurrentAudioDevice())
     {
         const auto inNames = dev->getInputChannelNames();
+        {
+            const juce::SpinLock::ScopedLockType sl(channelNamesLock);
+            cachedInputChannelNames = inNames;
+        }
         if (inNames.size() > 0)
             hwChannelIndex = std::clamp(hwChannelIndex, 0, inNames.size() - 1);
 
@@ -124,7 +128,11 @@ void AudioEngine::setGuitarInputChannel(int hwChannelIndex)
             deviceManager.setAudioDeviceSetup(setup, true);
 
             if (auto* updatedDev = deviceManager.getCurrentAudioDevice())
+            {
                 activeIn = updatedDev->getActiveInputChannels();
+                const juce::SpinLock::ScopedLockType sl(channelNamesLock);
+                cachedInputChannelNames = updatedDev->getInputChannelNames();
+            }
         }
 
         const int slot = computeActiveCallbackSlot(activeIn, hwChannelIndex);
@@ -132,6 +140,10 @@ void AudioEngine::setGuitarInputChannel(int hwChannelIndex)
     }
     else
     {
+        {
+            const juce::SpinLock::ScopedLockType sl(channelNamesLock);
+            cachedInputChannelNames.clear();
+        }
         selectedGuitarInputChannel.store(hwChannelIndex, std::memory_order_relaxed);
         activeDiCallbackChannelIndex.store(hwChannelIndex, std::memory_order_relaxed);
     }
@@ -144,6 +156,12 @@ int AudioEngine::getGuitarInputChannel() const noexcept
 
 juce::StringArray AudioEngine::getAvailableInputChannelNames() const
 {
+    {
+        const juce::SpinLock::ScopedLockType sl(channelNamesLock);
+        if (!cachedInputChannelNames.isEmpty())
+            return cachedInputChannelNames;
+    }
+
     if (auto* dev = deviceManager.getCurrentAudioDevice())
         return dev->getInputChannelNames();
 
@@ -159,64 +177,82 @@ juce::String AudioEngine::initialiseDefaultDevice(int preferredGuitarChannel)
 
     juce::String initError = deviceManager.initialiseWithDefaultDevices(2, 2);
 
-    // Prefer Behringer UMC204HD if available in current device types (without forcing incompatible settings)
-    const auto& types = deviceManager.getAvailableDeviceTypes();
-    for (auto* type : types)
+    // Fast path: if the default opened device is already a Behringer/UMC interface, skip multi-backend scanning
+    bool alreadyUsingUmc = false;
+    if (auto* currentDev = deviceManager.getCurrentAudioDevice())
     {
-        if (type == nullptr)
-            continue;
+        const auto devName = currentDev->getName();
+        alreadyUsingUmc = devName.containsIgnoreCase("UMC") || devName.containsIgnoreCase("Behringer");
+    }
 
-        type->scanForDevices();
-        const auto inputs = type->getDeviceNames(true);
-        const auto outputs = type->getDeviceNames(false);
-
-        juce::String matchedIn;
-        juce::String matchedOut;
-        for (const auto& name : inputs)
+    // Prefer Behringer UMC204HD on primary backends (ASIO / Windows Audio) without slow DirectSound/Exclusive scans at boot
+    if (!alreadyUsingUmc)
+    {
+        const auto& types = deviceManager.getAvailableDeviceTypes();
+        for (auto* type : types)
         {
-            if (name.containsIgnoreCase("UMC") || name.containsIgnoreCase("Behringer"))
+            if (type == nullptr)
+                continue;
+
+            const auto typeName = type->getTypeName();
+            const bool isPrimaryBackend = typeName.equalsIgnoreCase("ASIO")
+                                       || typeName.equalsIgnoreCase("Windows Audio");
+            if (!isPrimaryBackend)
+                continue;
+
+            if (type->getDeviceNames(true).isEmpty())
+                type->scanForDevices();
+            const auto inputs = type->getDeviceNames(true);
+            const auto outputs = type->getDeviceNames(false);
+
+            juce::String matchedIn;
+            juce::String matchedOut;
+            for (const auto& name : inputs)
             {
-                matchedIn = name;
-                break;
+                if (name.containsIgnoreCase("UMC") || name.containsIgnoreCase("Behringer"))
+                {
+                    matchedIn = name;
+                    break;
+                }
             }
-        }
-        for (const auto& name : outputs)
-        {
-            if (name.containsIgnoreCase("UMC") || name.containsIgnoreCase("Behringer"))
+            for (const auto& name : outputs)
             {
-                matchedOut = name;
-                break;
+                if (name.containsIgnoreCase("UMC") || name.containsIgnoreCase("Behringer"))
+                {
+                    matchedOut = name;
+                    break;
+                }
             }
-        }
 
-        if (matchedIn.isNotEmpty() && matchedOut.isNotEmpty())
-        {
-            deviceManager.setCurrentAudioDeviceType(type->getTypeName(), true);
-            auto setup = deviceManager.getAudioDeviceSetup();
-            setup.inputDeviceName = matchedIn;
-            setup.outputDeviceName = matchedOut;
-            setup.useDefaultInputChannels = false;
-            setup.useDefaultOutputChannels = false;
-            setup.inputChannels.clear();
-            setup.inputChannels.setBit(0);
-            setup.inputChannels.setBit(1);
-            setup.outputChannels.clear();
-            setup.outputChannels.setBit(0);
-            setup.outputChannels.setBit(1);
-
-            auto applyErr = deviceManager.setAudioDeviceSetup(setup, true);
-            if (applyErr.isNotEmpty())
+            if (matchedIn.isNotEmpty() && matchedOut.isNotEmpty())
             {
-                // Fallback to 1 input channel if driver rejects 2
+                deviceManager.setCurrentAudioDeviceType(typeName, true);
+                auto setup = deviceManager.getAudioDeviceSetup();
+                setup.inputDeviceName = matchedIn;
+                setup.outputDeviceName = matchedOut;
+                setup.useDefaultInputChannels = false;
+                setup.useDefaultOutputChannels = false;
                 setup.inputChannels.clear();
                 setup.inputChannels.setBit(0);
-                applyErr = deviceManager.setAudioDeviceSetup(setup, true);
-            }
+                setup.inputChannels.setBit(1);
+                setup.outputChannels.clear();
+                setup.outputChannels.setBit(0);
+                setup.outputChannels.setBit(1);
 
-            if (applyErr.isEmpty())
-            {
-                initError.clear();
-                break;
+                auto applyErr = deviceManager.setAudioDeviceSetup(setup, true);
+                if (applyErr.isNotEmpty())
+                {
+                    // Fallback to 1 input channel if driver rejects 2
+                    setup.inputChannels.clear();
+                    setup.inputChannels.setBit(0);
+                    applyErr = deviceManager.setAudioDeviceSetup(setup, true);
+                }
+
+                if (applyErr.isEmpty())
+                {
+                    initError.clear();
+                    break;
+                }
             }
         }
     }
@@ -535,11 +571,19 @@ AudioTelemetrySnapshot AudioEngine::getTelemetrySnapshot() const
     snap.outputGainLinear = targetOutputGain.load(std::memory_order_relaxed);
 
     snap.selectedGuitarInputChannel = selectedGuitarInputChannel.load(std::memory_order_relaxed);
-    if (auto* dev = deviceManager.getCurrentAudioDevice())
     {
-        const auto names = dev->getInputChannelNames();
-        if (snap.selectedGuitarInputChannel >= 0 && snap.selectedGuitarInputChannel < names.size())
-            snap.selectedGuitarInputName = names[snap.selectedGuitarInputChannel];
+        const juce::SpinLock::ScopedLockType sl(channelNamesLock);
+        if (snap.selectedGuitarInputChannel >= 0 && snap.selectedGuitarInputChannel < cachedInputChannelNames.size())
+            snap.selectedGuitarInputName = cachedInputChannelNames[snap.selectedGuitarInputChannel];
+    }
+    if (snap.selectedGuitarInputName.isEmpty())
+    {
+        if (auto* dev = deviceManager.getCurrentAudioDevice())
+        {
+            const auto names = dev->getInputChannelNames();
+            if (snap.selectedGuitarInputChannel >= 0 && snap.selectedGuitarInputChannel < names.size())
+                snap.selectedGuitarInputName = names[snap.selectedGuitarInputChannel];
+        }
     }
     if (snap.selectedGuitarInputName.isEmpty())
         snap.selectedGuitarInputName = "IN " + juce::String(snap.selectedGuitarInputChannel + 1);
@@ -561,6 +605,10 @@ void AudioEngine::audioDeviceAboutToStart(juce::AudioIODevice* device)
         const int desiredHw = selectedGuitarInputChannel.load(std::memory_order_relaxed);
         int slot = computeActiveCallbackSlot(activeIn, desiredHw);
         const auto inNames = device->getInputChannelNames();
+        {
+            const juce::SpinLock::ScopedLockType sl(channelNamesLock);
+            cachedInputChannelNames = inNames;
+        }
         if (slot < 0 && inNames.size() > 0 && desiredHw >= inNames.size() && activeIn.countNumberOfSetBits() > 0)
             slot = 0;
         activeDiCallbackChannelIndex.store(slot, std::memory_order_relaxed);
@@ -574,6 +622,10 @@ void AudioEngine::audioDeviceAboutToStart(juce::AudioIODevice* device)
 
 void AudioEngine::audioDeviceStopped()
 {
+    {
+        const juce::SpinLock::ScopedLockType sl(channelNamesLock);
+        cachedInputChannelNames.clear();
+    }
     diRms.store(0.0f, std::memory_order_relaxed);
     diPeak.store(0.0f, std::memory_order_relaxed);
     outRms.store(0.0f, std::memory_order_relaxed);
@@ -620,6 +672,9 @@ void AudioEngine::processAudioBlockInternal(const float* diChannel,
 {
     if (numSamples <= 0)
         return;
+
+    const std::int64_t cbStartTicks = juce::Time::getHighResolutionTicks();
+    atomicBlockSize.store(numSamples, std::memory_order_relaxed);
 
     smoothedInputGain.setTargetValue(targetInputGain.load(std::memory_order_relaxed));
     smoothedOutputGain.setTargetValue(targetOutputGain.load(std::memory_order_relaxed));
@@ -813,6 +868,67 @@ void AudioEngine::processAudioBlockInternal(const float* diChannel,
         nonFiniteBlocks.fetch_add(1, std::memory_order_relaxed);
 
     blocksProcessed.fetch_add(1, std::memory_order_relaxed);
+
+    // Record lock-free RT callback execution time (zero allocations, zero locks, zero logging)
+    const std::int64_t cbEndTicks = juce::Time::getHighResolutionTicks();
+    const double elapsedSec = juce::Time::highResolutionTicksToSeconds(cbEndTicks - cbStartTicks);
+    const std::uint32_t elapsedNs = static_cast<std::uint32_t>(
+        std::clamp(elapsedSec * 1.0e9, 0.0, 4.0e9));
+    lastCallbackDurationNs.store(elapsedNs, std::memory_order_relaxed);
+    const std::uint64_t idx = callbackTimingCount.fetch_add(1, std::memory_order_relaxed);
+    callbackDurationsNs[static_cast<size_t>(idx & (kCallbackTimingRingSize - 1))].store(elapsedNs, std::memory_order_relaxed);
+
+    std::uint32_t prevMax = maxCallbackDurationNs.load(std::memory_order_relaxed);
+    while (elapsedNs > prevMax && !maxCallbackDurationNs.compare_exchange_weak(prevMax, elapsedNs, std::memory_order_relaxed)) {}
+
+    if (currentSampleRate > 0.0)
+    {
+        const double budgetNs = (static_cast<double>(numSamples) / currentSampleRate) * 1.0e9;
+        if (static_cast<double>(elapsedNs) > budgetNs)
+            callbackBudgetOverruns.fetch_add(1, std::memory_order_relaxed);
+    }
+}
+
+AudioCallbackTimingStats AudioEngine::getCallbackTimingStats() const noexcept
+{
+    AudioCallbackTimingStats st;
+    const std::uint64_t total = callbackTimingCount.load(std::memory_order_relaxed);
+    st.sampleCount = total;
+    st.lastCallbackUs = static_cast<double>(lastCallbackDurationNs.load(std::memory_order_relaxed)) / 1000.0;
+    st.maxCallbackUs = static_cast<double>(maxCallbackDurationNs.load(std::memory_order_relaxed)) / 1000.0;
+    st.overrunCount = callbackBudgetOverruns.load(std::memory_order_relaxed);
+
+    const double sr = atomicSampleRate.load(std::memory_order_relaxed);
+    const int bs = atomicBlockSize.load(std::memory_order_relaxed);
+    st.budgetUs = (sr > 0.0) ? (static_cast<double>(bs) / sr * 1.0e6) : 0.0;
+
+    const size_t n = static_cast<size_t>(std::min<std::uint64_t>(total, kCallbackTimingRingSize));
+    if (n > 0)
+    {
+        std::array<double, kCallbackTimingRingSize> sorted {};
+        for (size_t i = 0; i < n; ++i)
+            sorted[i] = static_cast<double>(callbackDurationsNs[i].load(std::memory_order_relaxed)) / 1000.0;
+        std::sort(sorted.begin(), sorted.begin() + static_cast<std::ptrdiff_t>(n));
+        auto pct = [&](double p) -> double
+        {
+            const size_t pos = static_cast<size_t>(std::round(p * static_cast<double>(n - 1)));
+            return sorted[std::min(pos, n - 1)];
+        };
+        st.p50CallbackUs = pct(0.50);
+        st.p95CallbackUs = pct(0.95);
+        st.p99CallbackUs = pct(0.99);
+    }
+    return st;
+}
+
+void AudioEngine::resetCallbackTimingStats() noexcept
+{
+    callbackTimingCount.store(0, std::memory_order_relaxed);
+    lastCallbackDurationNs.store(0, std::memory_order_relaxed);
+    maxCallbackDurationNs.store(0, std::memory_order_relaxed);
+    callbackBudgetOverruns.store(0, std::memory_order_relaxed);
+    for (auto& slot : callbackDurationsNs)
+        slot.store(0, std::memory_order_relaxed);
 }
 
 void AudioEngine::audioDeviceIOCallbackWithContext(const float* const* inputChannelData,

@@ -72,6 +72,7 @@ private:
     void handleWebEvent(const juce::var& payload);
     void evalJs(const juce::String& script);
 
+    void ensureLibraryLoaded();
     void refreshLibraryView();
     void loadSongEntry(const omnitabs::SongLibraryEntry& entry);
     void loadDemoFixture(bool quartet4Track = false);
@@ -129,6 +130,7 @@ private:
     std::vector<SceneRecord> cachedScenes;
 
     bool moduleActive = false;
+    bool libraryLoaded = false;
     bool webViewInitialized = false;
     bool webPageReady = false;
     bool isDarkScoreTheme = true;

@@ -121,6 +121,7 @@ public:
 
 private:
     juce::String text;
+    juce::String lastTooltip;
     State state = State::neutral;
     StudioIconType icon;
     bool clickable = false;

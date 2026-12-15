@@ -72,6 +72,15 @@ TunerReading OmniTuneEngine::analyzeBuffer(const float* samplesWithWarmup,
     const auto rawMetrics = math::measureBlockMetrics(activeRaw, activeLen);
     reading.inputRmsDbfs = math::linearToDbfs(rawMetrics.rms);
 
+    // Fast-path for digital silence (<-100 dBFS): skip biquad conditioning & YIN/MPM entirely
+    if (rawMetrics.peak < 1.0e-5f)
+    {
+        ++silentFrames;
+        if (silentFrames >= 3)
+            resetTracking();
+        return reading;
+    }
+
     if (static_cast<int>(conditionedBuffer.size()) < totalSamples)
         conditionedBuffer.resize(static_cast<size_t>(totalSamples), 0.0f);
 

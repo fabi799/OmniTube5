@@ -25,6 +25,7 @@
 
 #include <array>
 #include <memory>
+#include <optional>
 
 namespace omnitube::ui
 {
@@ -113,6 +114,22 @@ private:
     juce::String rigStatusMessage;
     bool safeModeBannerVisible = false;
     int activeModuleIndex = kModRig;
+
+    // UI dirty-check caches (avoid 30 Hz redundant repaints & driver queries while idle)
+    std::optional<bool> lastRenderedMuted;
+    bool controlStatesInitialized = false;
+    bool lastCtrlLoaded = false;
+    bool lastCtrlSuspended = false;
+    bool lastCtrlBypassed = false;
+    bool lastCtrlSafeBanner = false;
+    bool lastCtrlCanRestore = false;
+    juce::String lastCtrlStatusMsg;
+    juce::String lastCompactTunerText;
+    juce::Colour lastCompactTunerColour;
+    juce::String lastKnownDeviceName;
+    bool lastKnownDeviceOpen = false;
+    int lastKnownInputChannel = -1;
+    int settingsSyncTickCounter = 0;
 
     OmniLookAndFeel lookAndFeel;
     juce::TooltipWindow tooltipWindow { this, 550 };

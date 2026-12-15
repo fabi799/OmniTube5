@@ -3357,8 +3357,98 @@ public:
     }
 };
 
+class CallbackTimingAndPerfV05Tests final : public juce::UnitTest
+{
+public:
+    CallbackTimingAndPerfV05Tests() : juce::UnitTest("CallbackTimingAndPerfV05Tests", "Performance") {}
+
+    void runTest() override
+    {
+        beginTest("Lock-free RT callback duration (64/128/256/512 @ 48kHz) + 20,000-block (~106.7s) RT soak");
+        {
+            ScopedTempDir tmp;
+            AppPaths paths(tmp.get());
+            AudioEngine engine(paths);
+            engine.setEmergencyMute(false);
+            engine.getMetronome().setBpm(120.0);
+            engine.getMetronome().setRunning(true);
+
+            for (int bs : { 64, 128, 256, 512 })
+            {
+                engine.resetCallbackTimingStats();
+                std::vector<float> di(static_cast<size_t>(bs), 0.15f);
+                std::vector<float> outL(static_cast<size_t>(bs), 0.0f);
+                std::vector<float> outR(static_cast<size_t>(bs), 0.0f);
+
+                for (int b = 0; b < 300; ++b)
+                    engine.processSyntheticBlockForTest(di.data(), outL.data(), outR.data(), bs);
+
+                const auto stats = engine.getCallbackTimingStats();
+                expectEquals(static_cast<int>(stats.sampleCount), 300);
+                expect(stats.budgetUs > 1000.0);
+                expect(stats.p99CallbackUs < stats.budgetUs);
+                expectEquals(static_cast<int>(stats.overrunCount), 0);
+                std::cout << "  [RT Callback Timing] bs=" << bs
+                          << " budgetUs=" << juce::String(stats.budgetUs, 1)
+                          << " p50Us=" << juce::String(stats.p50CallbackUs, 2)
+                          << " p95Us=" << juce::String(stats.p95CallbackUs, 2)
+                          << " p99Us=" << juce::String(stats.p99CallbackUs, 2)
+                          << " maxUs=" << juce::String(stats.maxCallbackUs, 2)
+                          << " overruns=" << stats.overrunCount << "\n";
+            }
+
+            // 20,000-block (~106.7 s @ 48 kHz / 256 samples) RT soak
+            engine.resetCallbackTimingStats();
+            std::vector<float> di(256, 0.12f);
+            std::vector<float> outL(256, 0.0f);
+            std::vector<float> outR(256, 0.0f);
+            for (int b = 0; b < 20000; ++b)
+                engine.processSyntheticBlockForTest(di.data(), outL.data(), outR.data(), 256);
+
+            const auto soakStats = engine.getCallbackTimingStats();
+            const auto tel = engine.getTelemetrySnapshot();
+            expectEquals(static_cast<int>(soakStats.sampleCount), 20000);
+            expectEquals(static_cast<int>(tel.nonFiniteBlocks), 0);
+            expectEquals(static_cast<int>(soakStats.overrunCount), 0);
+            expect(soakStats.p99CallbackUs < soakStats.budgetUs);
+            std::cout << "  [RT 20k-Block Soak (~106.7s)] p50Us=" << juce::String(soakStats.p50CallbackUs, 2)
+                      << " p95Us=" << juce::String(soakStats.p95CallbackUs, 2)
+                      << " p99Us=" << juce::String(soakStats.p99CallbackUs, 2)
+                      << " maxUs=" << juce::String(soakStats.maxCallbackUs, 2)
+                      << " overruns=" << soakStats.overrunCount
+                      << " nonFinite=" << tel.nonFiniteBlocks << "\n";
+        }
+
+        beginTest("OmniTuneEngine digital-silence fast-path preserves low-level -45 dBFS A2 detection");
+        {
+            tuner::OmniTuneEngine tuner;
+            tuner.prepare(48000.0);
+
+            // Digital silence must return no pitch cleanly
+            std::vector<float> silence(6144, 0.0f);
+            const auto silentReading = tuner.analyzeBuffer(silence.data(), 6144, 1024, 1.0 / 30.0);
+            expect(!silentReading.hasPitch);
+
+            // Low-level A2 (110 Hz) at -45 dBFS (~0.00562 peak) must still track accurately
+            std::vector<float> tone(6144, 0.0f);
+            const float amp = 0.00562f;
+            for (size_t i = 0; i < tone.size(); ++i)
+                tone[i] = amp * static_cast<float>(std::sin(2.0 * juce::MathConstants<double>::pi * 110.0 * static_cast<double>(i) / 48000.0));
+
+            tuner::TunerReading toneReading;
+            for (int k = 0; k < 5; ++k)
+                toneReading = tuner.analyzeBuffer(tone.data(), 6144, 1024, 1.0 / 30.0);
+
+            expect(toneReading.hasPitch);
+            expect(std::abs(toneReading.measuredHz - 110.0) < 0.5);
+            expect(std::abs(toneReading.rawCents) < 2.0);
+        }
+    }
+};
+
 static OmniTabsSyncNoRegressionTests gOmniTabsSyncNoRegressionTests;
 static OmniTuneV050AuditTests gOmniTuneV050AuditTests;
 static StabilityAndRecoveryV050Tests gStabilityAndRecoveryV050Tests;
 static SongsterrImporterAndVideoPointsTests gSongsterrImporterAndVideoPointsTests;
+static CallbackTimingAndPerfV05Tests gCallbackTimingAndPerfV05Tests;
 } // namespace omnitube::tests

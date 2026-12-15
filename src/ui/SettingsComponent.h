@@ -29,7 +29,8 @@ public:
     void syncFromState(const AppSettingsData& settings,
                        const juce::StringArray& inputChannelNames,
                        int selectedInputChannel,
-                       const AudioTelemetrySnapshot& telemetry);
+                       const AudioTelemetrySnapshot& telemetry,
+                       const AudioCallbackTimingStats& timingStats = {});
 
     void paint(juce::Graphics& g) override;
     void resized() override;
@@ -49,7 +50,8 @@ public:
 private:
     void layoutGeneralTab();
     void layoutUpdatesTab();
-    void rebuildDiagnosticsText(const AudioTelemetrySnapshot& telemetry);
+    void rebuildDiagnosticsText(const AudioTelemetrySnapshot& telemetry,
+                                const AudioCallbackTimingStats& timingStats);
     void refreshTokenStatusLabel();
     void refreshRollbackList();
     void joinWorkerThread();

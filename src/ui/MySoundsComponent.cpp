@@ -199,7 +199,14 @@ MySoundsComponent::MySoundsComponent(const AppPaths& paths,
     presetsListBox.setColour(juce::ListBox::outlineColourId, colors::kPanelBorder);
     presetsListBox.setOutlineThickness(1);
     addAndMakeVisible(presetsListBox);
+}
 
+void MySoundsComponent::ensureLoaded()
+{
+    if (initialDataLoaded)
+        return;
+
+    initialDataLoaded = true;
     refreshScenes();
     refreshPresets(currentPresetsDir);
 }

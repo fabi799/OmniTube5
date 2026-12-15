@@ -264,9 +264,13 @@ void LevelMeterWidget::updateLevel(float rmsLinear, float peakLinear, bool clipp
     const float targetRmsDb = static_cast<float>(std::clamp(math::linearToDbfs(rmsLinear), -90.0, 0.0));
     const float targetPeakDb = static_cast<float>(std::clamp(math::linearToDbfs(peakLinear), -90.0, 0.0));
 
-    // Fast attack, smooth ballistics decay
+    // Fast attack, smooth ballistics decay (snap cleanly to -90 dB floor on silence)
     currentRmsDb = (targetRmsDb > currentRmsDb) ? targetRmsDb : (currentRmsDb * 0.78f + targetRmsDb * 0.22f);
     currentPeakDb = (targetPeakDb > currentPeakDb) ? targetPeakDb : (currentPeakDb * 0.80f + targetPeakDb * 0.20f);
+    if (targetRmsDb <= -89.9f && currentRmsDb < -89.5f)
+        currentRmsDb = -90.0f;
+    if (targetPeakDb <= -89.9f && currentPeakDb < -89.5f)
+        currentPeakDb = -90.0f;
 
     if (currentPeakDb >= peakHoldDb)
     {
@@ -445,8 +449,11 @@ StatusPill::StatusPill(const juce::String& initialText, StudioIconType iconType)
 
 void StatusPill::setStatus(const juce::String& newText, State newState, const juce::String& tooltipText)
 {
-    if (tooltipText.isNotEmpty())
+    if (tooltipText.isNotEmpty() && tooltipText != lastTooltip)
+    {
+        lastTooltip = tooltipText;
         setTooltip(tooltipText);
+    }
 
     if (text == newText && state == newState)
         return;

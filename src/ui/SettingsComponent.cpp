@@ -612,7 +612,8 @@ void SettingsComponent::handleRestoreRollback()
 void SettingsComponent::syncFromState(const AppSettingsData& settings,
                                       const juce::StringArray& inputChannelNames,
                                       int selectedInputChannel,
-                                      const AudioTelemetrySnapshot& telemetry)
+                                      const AudioTelemetrySnapshot& telemetry,
+                                      const AudioCallbackTimingStats& timingStats)
 {
     if (inputChannelNames != lastChannelNames || guitarInputBox.getNumItems() == 0)
     {
@@ -659,10 +660,11 @@ void SettingsComponent::syncFromState(const AppSettingsData& settings,
     if (!manifestUrlEditor.hasKeyboardFocus(true) && manifestUrlEditor.getText() != settings.customUpdateManifestUrl)
         manifestUrlEditor.setText(settings.customUpdateManifestUrl, juce::dontSendNotification);
 
-    rebuildDiagnosticsText(telemetry);
+    rebuildDiagnosticsText(telemetry, timingStats);
 }
 
-void SettingsComponent::rebuildDiagnosticsText(const AudioTelemetrySnapshot& telemetry)
+void SettingsComponent::rebuildDiagnosticsText(const AudioTelemetrySnapshot& telemetry,
+                                               const AudioCallbackTimingStats& timingStats)
 {
     juce::String text;
     text << kAppName << " v" << kVersionString
@@ -676,6 +678,13 @@ void SettingsComponent::rebuildDiagnosticsText(const AudioTelemetrySnapshot& tel
          << "SampleRate: " << juce::String(telemetry.sampleRate, 0) << " Hz | Buffer: "
          << telemetry.bufferSize << " muestras | XRuns: " << telemetry.xrunCount
          << " | CPU: " << juce::String(telemetry.cpuUsagePercent, 1) << " %\n"
+         << "RT Callback (us): p50=" << juce::String(timingStats.p50CallbackUs, 1)
+         << " | p95=" << juce::String(timingStats.p95CallbackUs, 1)
+         << " | p99=" << juce::String(timingStats.p99CallbackUs, 1)
+         << " | max=" << juce::String(timingStats.maxCallbackUs, 1)
+         << " | presupuesto=" << juce::String(timingStats.budgetUs, 1)
+         << " | overruns=" << static_cast<juce::int64>(timingStats.overrunCount)
+         << " | bloques=" << static_cast<juce::int64>(timingStats.sampleCount) << "\n"
          << "Plugin VST3: " << (telemetry.pluginLoaded
                                     ? (telemetry.pluginName + " v" + telemetry.pluginVersion)
                                     : juce::String("No cargado"))

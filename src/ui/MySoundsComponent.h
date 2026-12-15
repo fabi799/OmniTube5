@@ -23,6 +23,8 @@ public:
                       const juce::File& initialPresetsDir);
     ~MySoundsComponent() override = default;
 
+    void ensureLoaded();
+    [[nodiscard]] bool isLoaded() const noexcept { return initialDataLoaded; }
     void refreshScenes();
     void refreshPresets(const juce::File& presetsDir);
 
@@ -75,6 +77,7 @@ private:
     AppPaths appPaths;
     SceneManager& sceneManager;
     juce::File currentPresetsDir;
+    bool initialDataLoaded = false;
 
     std::vector<SceneRecord> allScenes;
     std::vector<SceneRecord> filteredScenes;
