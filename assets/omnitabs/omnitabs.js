@@ -17,13 +17,20 @@
   let scoreLoaded = false;
   let activeSoundFontId = "initial";
   let sfLoadStartMs = 0;
+  let lastFlatSyncPointsJson = "[]";
+  let syncingFromExternalMedia = false;
+  let lastExternalDurationMs = 300000;
+  let lastExternalVolume = 0.85;
 
   // Official YouTube IFrame API state
   let ytApiLoading = false;
   let ytApiReady = false;
   let ytPlayer = null;
   let ytPendingVideoId = null;
-  let ytPollTimer = null;
+  let ytRafId = null;
+  let lastYtRawMs = 0;
+  let lastYtPerfMs = 0;
+  let lastYtEmitPerfMs = 0;
 
   function emitToNative(type, payload) {
     try {
@@ -88,8 +95,12 @@
       player: {
         enablePlayer: true,
         enableCursor: true,
+        enableAnimatedBeatCursor: true,
         enableUserInteraction: true,
-        // Load active SoundFont from C++ SoundFontManager (MS_Basic.sf3 / FluidR3Mono_GM.sf3 / sonivox.sf2 / user SF2/SF3)
+        scrollMode: window.alphaTab.ScrollMode.Continuous,
+        scrollSpeed: 200,
+        scrollOffsetY: -60,
+        // Load active SoundFont from C++ SoundFontManager
         soundFont: "./__active_soundfont?v=init",
         scrollElement: viewportEl
       }
@@ -97,6 +108,13 @@
 
     api = new window.alphaTab.AlphaTabApi(hostEl, settings);
     api.masterVolume = 0.85;
+
+    if (api.playerReady && typeof api.playerReady.on === "function") {
+      api.playerReady.on(() => {
+        attachExternalMediaHandler();
+        reapplyCachedSyncPoints();
+      });
+    }
 
     if (api.soundFontLoaded && typeof api.soundFontLoaded.on === "function") {
       api.soundFontLoaded.on(() => {
@@ -232,31 +250,155 @@
     document.head.appendChild(tag);
   }
 
+  function attachExternalMediaHandler() {
+    if (!api || !api.player || !api.player.output) return false;
+    if (typeof api.player.output.updatePosition !== "function") return false;
+    if (!api.player.output.handler) {
+      api.player.output.handler = {
+        get backingTrackDuration() {
+          try {
+            if (currentMode === "youtubeIframe" && ytPlayer && typeof ytPlayer.getDuration === "function") {
+              const d = ytPlayer.getDuration() * 1000.0;
+              if (Number.isFinite(d) && d > 0) {
+                lastExternalDurationMs = d;
+                return d;
+              }
+            }
+          } catch (_) {}
+          return lastExternalDurationMs;
+        },
+        get playbackRate() {
+          return currentSpeed;
+        },
+        set playbackRate(v) {
+          currentSpeed = Math.max(0.25, Math.min(2.0, Number(v) || 1.0));
+          if (currentMode === "youtubeIframe" && ytPlayer && typeof ytPlayer.setPlaybackRate === "function") {
+            try { ytPlayer.setPlaybackRate(currentSpeed); } catch (_) {}
+          }
+        },
+        get masterVolume() {
+          return lastExternalVolume;
+        },
+        set masterVolume(v) {
+          lastExternalVolume = Math.max(0.0, Math.min(1.0, Number(v) || 0.85));
+          if (currentMode === "youtubeIframe" && ytPlayer && typeof ytPlayer.setVolume === "function") {
+            try { ytPlayer.setVolume(Math.round(lastExternalVolume * 100)); } catch (_) {}
+          }
+        },
+        seekTo(timeMs) {
+          const target = Math.max(0, Number(timeMs) || 0);
+          if (currentMode === "youtubeIframe" && !syncingFromExternalMedia && ytPlayer && typeof ytPlayer.seekTo === "function") {
+            try {
+              lastYtRawMs = target;
+              lastYtPerfMs = performance.now();
+              ytPlayer.seekTo(target / 1000.0, true);
+              updateExternalOutputPosition(target);
+            } catch (_) {}
+          }
+        },
+        play() {
+          if (currentMode === "youtubeIframe" && !syncingFromExternalMedia && ytPlayer && typeof ytPlayer.playVideo === "function") {
+            try { ytPlayer.playVideo(); } catch (_) {}
+          }
+        },
+        pause() {
+          if (currentMode === "youtubeIframe" && !syncingFromExternalMedia && ytPlayer && typeof ytPlayer.pauseVideo === "function") {
+            try { ytPlayer.pauseVideo(); } catch (_) {}
+          }
+        }
+      };
+    }
+    return true;
+  }
+
+  function updateExternalOutputPosition(ms) {
+    if (!api || !api.player || !api.player.output) return;
+    if (typeof api.player.output.updatePosition !== "function") return;
+    attachExternalMediaHandler();
+    try {
+      api.player.output.updatePosition(Math.max(0, Number(ms) || 0));
+    } catch (_) {}
+  }
+
+  function reapplyCachedSyncPoints() {
+    if (!api || !api.score || !lastFlatSyncPointsJson) return;
+    try {
+      const pts = JSON.parse(lastFlatSyncPointsJson || "[]");
+      if (Array.isArray(pts) && pts.length > 0 && typeof api.score.applyFlatSyncPoints === "function") {
+        api.score.applyFlatSyncPoints(pts);
+        if (typeof api.updateSyncPoints === "function") {
+          api.updateSyncPoints();
+        }
+      }
+    } catch (_) {}
+  }
+
+  function syncAlphaTabPlayState(shouldPlay) {
+    if (!api || !api.player) return;
+    const playingState = window.alphaTab && window.alphaTab.synth
+      ? window.alphaTab.synth.PlayerState.Playing
+      : 1;
+    const isCurrentlyPlaying = (api.playerState === playingState);
+    if (shouldPlay === isCurrentlyPlaying) return;
+    syncingFromExternalMedia = true;
+    try {
+      if (shouldPlay) api.play();
+      else api.pause();
+    } catch (_) {
+    } finally {
+      syncingFromExternalMedia = false;
+    }
+  }
+
   function startYtPolling() {
     stopYtPolling();
-    ytPollTimer = window.setInterval(() => {
-      if (!ytPlayer || typeof ytPlayer.getCurrentTime !== "function") return;
-      if (currentMode !== "youtubeIframe") return;
+    lastYtPerfMs = performance.now();
+    lastYtEmitPerfMs = 0;
+
+    const tick = (now) => {
+      ytRafId = null;
+      if (currentMode !== "youtubeIframe" || !ytPlayer || typeof ytPlayer.getCurrentTime !== "function") {
+        return;
+      }
       try {
         const state = ytPlayer.getPlayerState();
         if (state === 1) { // PLAYING
-          const ms = ytPlayer.getCurrentTime() * 1000.0;
-          if (api && api.player && typeof api.player.updatePosition === "function") {
-            api.player.updatePosition(ms);
+          const rawMs = ytPlayer.getCurrentTime() * 1000.0;
+          const durMs = (ytPlayer.getDuration ? ytPlayer.getDuration() : 0) * 1000.0;
+          if (Number.isFinite(durMs) && durMs > 0) {
+            lastExternalDurationMs = durMs;
           }
-          emitToNative("youtubePosition", {
-            currentTimeMs: ms,
-            durationMs: (ytPlayer.getDuration ? ytPlayer.getDuration() : 0) * 1000.0
-          });
+
+          if (Math.abs(rawMs - lastYtRawMs) > 0.5 || now < lastYtPerfMs) {
+            lastYtRawMs = rawMs;
+            lastYtPerfMs = now;
+          }
+          // Smooth 60 fps interpolation between YouTube IFrame ~200 ms clock updates (clamped to prevent drift)
+          const smoothMs = lastYtRawMs + Math.min(260.0, Math.max(0.0, (now - lastYtPerfMs) * currentSpeed));
+
+          attachExternalMediaHandler();
+          syncAlphaTabPlayState(true);
+          updateExternalOutputPosition(smoothMs);
+
+          if ((now - lastYtEmitPerfMs) >= 50) {
+            lastYtEmitPerfMs = now;
+            emitToNative("youtubePosition", {
+              currentTimeMs: smoothMs,
+              durationMs: durMs
+            });
+          }
+          ytRafId = window.requestAnimationFrame(tick);
         }
       } catch (_) {}
-    }, 50);
+    };
+
+    ytRafId = window.requestAnimationFrame(tick);
   }
 
   function stopYtPolling() {
-    if (ytPollTimer !== null) {
-      window.clearInterval(ytPollTimer);
-      ytPollTimer = null;
+    if (ytRafId !== null) {
+      window.cancelAnimationFrame(ytRafId);
+      ytRafId = null;
     }
   }
 
@@ -295,10 +437,20 @@
           const st = ev.data;
           if (st === 1) {
             ytStatePill.textContent = "Reproduciendo";
+            attachExternalMediaHandler();
+            reapplyCachedSyncPoints();
+            if (ytPlayer && typeof ytPlayer.getCurrentTime === "function") {
+              lastYtRawMs = ytPlayer.getCurrentTime() * 1000.0;
+              lastYtPerfMs = performance.now();
+              updateExternalOutputPosition(lastYtRawMs);
+            }
+            syncAlphaTabPlayState(true);
             startYtPolling();
             emitToNative("youtubeState", { state: "playing" });
           } else if (st === 2) {
             ytStatePill.textContent = "Pausado";
+            stopYtPolling();
+            syncAlphaTabPlayState(false);
             emitToNative("youtubeState", { state: "paused" });
           } else if (st === 3) {
             ytStatePill.textContent = "Buffering";
@@ -306,6 +458,7 @@
           } else if (st === 0) {
             ytStatePill.textContent = "Fin";
             stopYtPolling();
+            syncAlphaTabPlayState(false);
             emitToNative("youtubeState", { state: "ended" });
           }
         },
@@ -374,6 +527,8 @@
         if (api.player) api.pause();
         api.settings.player.playerMode = window.alphaTab.PlayerMode.EnabledExternalMedia;
         api.updateSettings();
+        attachExternalMediaHandler();
+        reapplyCachedSyncPoints();
       }
       ytDockEl.classList.toggle("hidden", currentMode !== "youtubeIframe" && !ytPendingVideoId);
     },
@@ -399,7 +554,12 @@
       if (currentMode === "alphaTabSynth" && api) {
         api.timePosition = target;
       } else if (currentMode === "youtubeIframe" && ytPlayer && ytPlayer.seekTo) {
+        lastYtRawMs = target;
+        lastYtPerfMs = performance.now();
         ytPlayer.seekTo(target / 1000.0, true);
+        updateExternalOutputPosition(target);
+      } else if (currentMode === "localAudioNative") {
+        updateExternalOutputPosition(target);
       }
     },
 
@@ -502,9 +662,10 @@
     },
 
     applySyncPoints(flatSyncPointsJson) {
+      lastFlatSyncPointsJson = flatSyncPointsJson || "[]";
       if (!api || !api.score) return;
       try {
-        const pts = JSON.parse(flatSyncPointsJson || "[]");
+        const pts = JSON.parse(lastFlatSyncPointsJson);
         if (typeof api.score.applyFlatSyncPoints === "function") {
           api.score.applyFlatSyncPoints(pts);
           if (typeof api.updateSyncPoints === "function") {
@@ -517,9 +678,9 @@
     },
 
     updateExternalPositionMs(ms) {
-      if (api && api.player && typeof api.player.updatePosition === "function") {
-        api.player.updatePosition(Math.max(0, Number(ms) || 0));
-      }
+      attachExternalMediaHandler();
+      syncAlphaTabPlayState(true);
+      updateExternalOutputPosition(ms);
     },
 
     loadYouTubeVideo(videoId) {
