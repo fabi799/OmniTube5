@@ -2,15 +2,32 @@
 
 Todos los cambios relevantes del proyecto se registran aquí siguiendo [Semantic Versioning](https://semver.org/).
 
-## [Unreleased] — Rama `feat/omnitabs-songsterr` (2026-12-10)
+## [0.6.0] — 2026-12-15 (Versión estable)
 
 ### Añadido
-- **Proveedor comunitario opcional Songsterr en OmniTabs (`ADR-0007`, Opción A sin SQLite)**:
-  - `src/omnitabs/SongsterrHttpClient.{h,cpp}`: cliente WinHTTP endurecido con HTTPS obligatorio, allowlist estricta de hosts (`www.songsterr.com` y CDNs CloudFront), límite de respuesta de 16 MB y cancelación cooperativa.
-  - `src/omnitabs/SongsterrClient.{h,cpp}`: búsqueda por texto/URL/`songId`, descarga `/api/meta` -> CloudFront (con fallback CDN) -> `/api/video-points`, decodificación UTF-8 segura, backoff cancelable, guardas `isBlocked`/`hasPlayer`/`tracks`/`ERR_ACCESS_POLICY` y conversión automática de `video-points` a `SyncMap` + `linkedYouTubeVideoId`.
-  - `assets/omnitabs/vendor/songsterr.js` (MIT, basado en `nparbs/tabplayer`) integrado en WebView2 + `window.OmniTabsBridge.convertSongsterrBundleUrl(...)` para exportar `.gp` e importarlo directamente en `SongLibrary` v2 (`SongLibrary::findBySongsterrId` para caché local 0-HTTP).
-  - Ventana no modal `SongsterrSearchWindow` (botón `+ Songsterr` en barra superior de OmniTabs) con botón de respaldo `Abrir en navegador`.
-  - Suite offline `SongsterrImporterAndVideoPointsTests` en `tests/CoreTests.cpp`.
+- **Selector de motor VST3 `AmpliTube 5` / `TONEX` (`RIG-052`)**:
+  - Descubrimiento solo lectura de `TONEX.vst3` (v2.3.1) y `TONEX.exe` en `AmpliTubeLocator`, persistencia `preferredRigEngine` en `AppSettings` v2.
+  - Selector `Motor VST3` en el Rig (`AmpliTube 5` / `TONEX`, 1 plugin activo a la vez), conmutación en 1 clic, cambio automático de motor por escena al cargar desde `Mis sonidos` / `RecoveryJournal` y lanzamiento seguro de `TONEX Standalone`.
+  - Etiquetas de motor `[TONEX]` en Rig, `Mis sonidos` y `Ajustes`, y suite `RigEngineSelectionAndTonexTests`.
+- **Proveedor comunitario opcional Songsterr en OmniTabs (`OT-16` + `OT-17`, `ADR-0007`)**:
+  - Cliente WinHTTP endurecido con HTTP/2, HTTPS obligatorio, allowlist estricta (`www.songsterr.com` y CDNs CloudFront), límite 16 MB, descarga paralela acotada (`maxConcurrentDownloads=4`) con sticky CDN fallback, progreso en vivo, caché LRU de búsquedas y cancelación cooperativa.
+  - Conversor local `songsterr.js` (MIT) con mejoras de fidelidad musical (cambios de instrumento en beat exacto, grace notes, arpeggio/brush/pickStroke, tremolo picking, bends, balance estéreo y letras), serialización JSON sin doble escape, exportación a `.gp` estándar en `%LOCALAPPDATA%\OmniTube5\omnitabs\scores\` y caché 0-HTTP en `SongLibrary` v2.
+  - Ventana no modal `SongsterrSearchWindow` con filas enriquecidas (resumen de instrumentos + afinación `Drop D`/`Eb Standard`/`7-String`), filtro `Solo con guitarra`, selector `Pista inicial`, `Importar ID` directo, `Re-descargar` limpio sin duplicados y manejo mejorado de límites temporales `HTTP 429` con backoff suave y aviso claro en español.
+- **Banco único realista HQ + YouTube 1-clic (`OT-18`)**:
+  - Sustituidos los bancos redundantes (`MS_Basic.sf3`, `FluidR3Mono_GM.sf3`, `sonivox.sf2` desplegado) por un único banco realista estéreo sin comprimir **`FluidR3_GM.sf2` v3.1** (`141.52 MB`, MIT, SHA-256 `74594e8f4250680adf590507a306655a299935343583256f3b722c48a1bc1cb0`) con auto-migración en `SoundFontManager`.
+  - Botón directo 1-clic **`YouTube real` / `Audio: YouTube`** en la barra de transporte de OmniTabs para alternar al instante entre el sinte HQ y el vídeo sincronizado de YouTube (`video-points` de Songsterr).
+
+### Optimizado (`PERF-051`)
+- **Arranque diferido y menor carga en reposo**: carga perezosa de `MySoundsComponent` y `OmniTabsComponent`, fast-path en `AudioEngine::initialiseDefaultDevice()`, caché de canales fuera de RT, dirty-checking de UI a 30 Hz y fast-path de silencio digital en `OmniTuneEngine` (`BootMs` mediana `-9.3 %` / máx `-16.8 %`, `IdleCpu` `-10.0 %`, `0` overruns en soak RT de 20 000 bloques).
+- **Instrumentación RT lock-free**: métricas `AudioCallbackTimingStats` (`p50`/`p95`/`p99`/`max`/overruns) visibles en `Ajustes -> General y Diagnóstico`.
+- **Higiene CI / GitHub Actions**: `retention-days: 1` y omisión de ZIPs pesados en pushes ordinarios para proteger la cuota gratuita de 0,5 GB.
+
+### Corregido (Auditoría profunda v0.6.0)
+- **Seguimiento fluido del cursor en YouTube (`assets/omnitabs/omnitabs.js`)**: corregido el cursor detenido usando `api.player.output.updatePosition(ms)` + `IExternalMediaHandler` pasivo (sin bucles `PLAYING -> seekTo -> BUFFERING`) y suavizado a 60 fps (`ScrollMode.Continuous`), validado en vivo.
+- **Barra superior de OmniTabs**: eliminados los botones de desarrollo `Demo 2P` y `Demo 4P`, dando más espacio al buscador y al selector de pistas.
+- **Botón y guardas de SoundFont (`src/ui/OmniTabsComponent.cpp`)**: reemplazado el botón obsoleto `Modo Ligero` (`sonivox`) por `Restaurar HQ` (`FluidR3_GM.sf2`), corregido el fallback de `/__active_soundfont` y añadida guarda anti-bucle en `soundFontStatus`.
+- **Scripts de respaldo/instalación**: lectura dinámica de `VERSION` en `scripts/backup-userdata.ps1` y actualización de fallbacks a `0.6.0` en `scripts/install.ps1` y `scripts/OmniTube5.iss`.
+- **Verificación v0.6.0**: **82/82 suites Release PASS**, sondas VST3 reales duales (`AmpliTube 5.vst3` v5.11.0 y `TONEX.vst3` v2.3.1, `deltaRMS = 0.00 dB`), arranque GUI `dist/stable/OmniTube5.exe` OK y prueba E2E aislada del instalador verificando `FluidR3_GM.sf2` único. *(Punto de recuperación `v0.5.0` y rama `release/0.5` preservados intactos en `e41d862`.)*
 
 ## [0.5.0] — 2026-12-07 (Punto de recuperación consolidado)
 

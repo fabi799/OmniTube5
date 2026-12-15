@@ -204,3 +204,22 @@ Registro real de comprobaciones, compilaciones y pruebas ejecutadas. Ningún res
 - **Rendimiento Release x64 (`dist\stable\OmniTube5.exe`)**: `BootMs = 1606 ms`, `IdleCpu = 0.19 %`, `WS = 137.66 MB`, `PrivRAM = 159.75 MB`, `VRAM Dedicada = 58.27 MB`, `VRAM Compartida = 3.79 MB`.
 - **Capturas sanitizadas `v0.5.0`**: `docs/screenshots/v0.5.0/1080p/` y `1440p/` (9 vistas c/u); `01_rig.png`, `03_omnitune.png` y `09_omnitabs.png` inspeccionadas visualmente confirmando `v0.5.0 (WASAPI+ASIO)`.
 - **Empaquetado `stable` y E2E**: `OmniTube5-0.5.0-win-x64-portable.zip` (`SHA-256: 523cf6e65a600cb0282ea0da06b46868204e07812b35990521dd6842bdb904fd`), `OmniTube5-0.5.0-win-x64-installer.zip` (`SHA-256: 91b6d5633d6ff47fe5507352b9077ed7525f7079cc70e5762e6fcc3b5ef4a630`), `update-manifest.json` (`SHA-256: 617f49301978a70d9291c9888c1b0ff927a43b5571d09230fc0a77874a68d642`); E2E `install.ps1` (instalación + reinstalación + rollback `0.5.0`) y `backup-userdata.ps1` (backup + restore) **PASS**.
+
+
+## Ejecución 2026-12-15 — Auditoría profunda y Release estable `v0.6.0` (`REL-060`)
+
+- **Compilación Release x64 ASIO (`VERSION = 0.6.0`, `-PromoteStable`)**: **PASS** (273/273 objetos, 0 errores, promovido a `dist\stable\OmniTube5.exe`).
+- **Pruebas automatizadas (`scripts/test.ps1 -Config Release`)**: **82/82 suites PASS, 0 fallos (`5.32 s`)**:
+  - `CallbackTimingAndPerfV05Tests`: `0` overruns en `64/128/256/512` y soak RT de 20 000 bloques (`~106.7 s`, `nonFinite = 0`).
+  - `RigEngineSelectionAndTonexTests`: 4/4 PASS (`AmpliTube 5` vs `TONEX`, persistencia y auto-switch por escena).
+  - `SongsterrOptimizationV05Tests`: 5/5 PASS (descarga paralela, cancelación, JSON sin doble escape, afinaciones y `HTTP 429`).
+- **Sondas VST3 reales duales (`OmniTube5Vst3Probe.exe`)**:
+  - `AmpliTube 5.vst3` v5.11.0: **PASS** (`13,752 B`, `7` muestras latencia, `deltaRMS = 0.00 dB`).
+  - `TONEX.vst3` v2.3.1: **PASS** (`651 B`, `3` muestras latencia, `deltaRMS = 0.00 dB`).
+- **Arranque real GUI (`dist\stable\OmniTube5.exe`)**: **PASS** (`GUI_ALIVE=True`, `RESPONDING=True`, cierre limpio).
+- **Empaquetado `stable` y E2E aislado (`install.ps1`)**:
+  - `OmniTube5-0.6.0-win-x64-portable.zip` (`132.18 MB`, SHA-256 `53b87d6bf2391b95160ffbcebd8d2fb88a84e5d437e8b492e2c77e34fd11b267`)
+  - `OmniTube5-0.6.0-win-x64-installer.zip` (`132.19 MB`, SHA-256 `ff0172ee457d6e17202a303551711b016dbfd72edeaa19f5f7c1e36799242296`)
+  - `update-manifest.json` (SHA-256 `7c3d50ecd7769a588ae73b4bd535f445fca029a9b1a010526bf6a876ee363f1f`)
+  - E2E aislado en `%TEMP%\omnitube5_e2e_v060`: **PASS** (`E2E_EXE=True`, `E2E_WORKER=True`, `E2E_VER=0.6.0`, `SF_FILES=FluidR3_GM.sf2,FluidR3_GM_License.md`).
+- **Informe completo**: [docs/release/AUDIT_V0.6.0.md](docs/release/AUDIT_V0.6.0.md). *(Reproducción en vivo de OmniTabs + YouTube + cursor continuo verificada por el usuario; pruebas físicas con UMC204HD + guitarra real documentadas como pendientes de comprobación física local).*

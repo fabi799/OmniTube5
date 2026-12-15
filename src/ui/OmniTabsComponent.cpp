@@ -908,19 +908,20 @@ OmniTabsComponent::OmniTabsComponent(const AppPaths& paths,
     importSfButton.onClick = [this] { importLocalSoundFontViaChooser(); };
     addAndMakeVisible(importSfButton);
 
-    fallbackSfButton.setButtonText("Modo Ligero");
-    fallbackSfButton.setTooltip(juce::String::fromUTF8("Cambiar al banco ligero offline sonivox.sf2 (1.29 MB)"));
+    fallbackSfButton.setButtonText("Restaurar HQ");
+    fallbackSfButton.setTooltip(juce::String::fromUTF8("Restaurar el banco SoundFont integrado por defecto (FluidR3_GM.sf2)"));
     fallbackSfButton.onClick = [this]
     {
-        if (soundFontManager.setActiveSoundFontById("sonivox"))
+        if (soundFontManager.setActiveSoundFontById("fluidr3_gm") || soundFontManager.fallbackToSafeOfflineBank())
         {
+            const auto restored = soundFontManager.getActiveSoundFont();
             ++soundFontNonce;
             refreshSoundFontSelector();
             refreshSoundFontDiagnostics();
             if (webPageReady && webView != nullptr)
                 evalJs("window.OmniTabsBridge && window.OmniTabsBridge.loadSoundFontUrl('./__active_soundfont?v="
-                       + juce::String(soundFontNonce) + "', 'sonivox');");
-            updateStatus("Activado modo ligero offline (sonivox.sf2).");
+                       + juce::String(soundFontNonce) + "', " + jsQuoted(restored.id) + ");");
+            updateStatus("Restaurado banco SoundFont por defecto: " + restored.displayName);
         }
     };
     addAndMakeVisible(fallbackSfButton);
@@ -1300,7 +1301,12 @@ std::optional<juce::WebBrowserComponent::Resource> OmniTabsComponent::handleWebR
         const auto activeSf = soundFontManager.getActiveSoundFont();
         juce::File sfFile = activeSf.file;
         if (!sfFile.existsAsFile())
-            sfFile = locateOmniTabsAssetsDir().getChildFile("vendor").getChildFile("soundfont").getChildFile("sonivox.sf2");
+        {
+            const auto sfDir = locateOmniTabsAssetsDir().getChildFile("vendor").getChildFile("soundfont");
+            sfFile = sfDir.getChildFile("FluidR3_GM.sf2");
+            if (!sfFile.existsAsFile())
+                sfFile = sfDir.getChildFile("sonivox.sf2");
+        }
 
         juce::MemoryBlock mb;
         if (!sfFile.existsAsFile() || !sfFile.loadFileAsData(mb))
@@ -1369,8 +1375,9 @@ void OmniTabsComponent::handleWebEvent(const juce::var& payload)
         else
         {
             const auto err = obj->getProperty("message").toString();
+            const auto prevId = soundFontManager.getActiveSoundFontId();
             lastSfLoadStatus = "ERROR: " + err + " -> Fallback offline";
-            if (soundFontManager.getActiveSoundFontId() != "sonivox" && soundFontManager.fallbackToSafeOfflineBank())
+            if (soundFontManager.fallbackToSafeOfflineBank() && soundFontManager.getActiveSoundFontId() != prevId)
             {
                 ++soundFontNonce;
                 refreshSoundFontSelector();
@@ -2602,10 +2609,10 @@ void OmniTabsComponent::paint(juce::Graphics& g)
         g.setColour(ds::color::kTextSecondary);
         g.setFont(ds::uiFont(12.5f));
         g.drawFittedText(
-            juce::String::fromUTF8("• Banco SoundFont MIT integrado: MS Basic (48.9 MB, 2194 muestras) + FluidR3Mono (22.6 MB) + Sonivox ligero + importación SF2/SF3 local.\n"
+            juce::String::fromUTF8("• Banco SoundFont MIT integrado: FluidR3_GM.sf2 v3.1 (141.5 MB estéreo PCM, MIT) + importación SF2/SF3 local.\n"
                                    "• Mezclador real por pista (Mute / Solo / Multi-Solo / Volumen 0-150%) sin reiniciar reproducción ni perder sincronización.\n"
                                    "• Biblioteca masiva: importa archivos, carpetas recursivas, colecciones ZIP, manifiestos JSON/CSV y colas de listas.\n"
-                                   "• Audio local post-VST3 (coexiste con AmpliTube 5) + YouTube IFrame oficial + SyncMap editable."),
+                                   "• Audio local post-VST3 (coexiste con AmpliTube 5 / TONEX) + YouTube IFrame oficial + SyncMap editable."),
             stage.reduced(24).withTrimmedTop(46), juce::Justification::topLeft, 10);
     }
 }

@@ -3076,7 +3076,7 @@ public:
         // 3. Stabilization time on step A2 (110 Hz) -> E4 (329.63 Hz)
         std::vector<float> bufE4(static_cast<size_t>(totalN), 0.0f);
         for (int n = 0; n < totalN; ++n)
-            bufE4[static_cast<size_t>(n)] = 0.5f * std::sin(6.28318530717958647692 * 329.627557 * static_cast<double>(n) / sr);
+            bufE4[static_cast<size_t>(n)] = static_cast<float>(0.5 * std::sin(6.28318530717958647692 * 329.627557 * static_cast<double>(n) / sr));
         (void) measureFreq(110.0, 0.5f, false, 0.0f);
         int blocksToLock = 0;
         for (int b = 1; b <= 10; ++b)

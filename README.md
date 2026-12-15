@@ -1,8 +1,8 @@
 # OmniTube 5 — Professional Guitar Workstation
 
-Aplicación nativa de escritorio para Windows 11 x64 que centraliza la conexión de guitarra eléctrica, el motor de amplificación **AmpliTube 5** (instalación legítima del usuario), la recuperación segura de presets/escenas y herramientas de afinación, práctica y análisis.
+Aplicación nativa de escritorio para Windows 11 x64 que centraliza la conexión de guitarra eléctrica, el motor de amplificación **AmpliTube 5** y **TONEX** (instalaciones legítimas del usuario), la recuperación segura de presets/escenas y herramientas de afinación, tablaturas interactivas, práctica y análisis.
 
-> **Estado actual (`0.1.0-dev`):** Fases 0 a 9 implementadas con compilación verificada en Windows 11 x64 (Debug WASAPI y Release ASIO), **54/54 suites automatizadas PASS** (incluyendo pruebas de actualización ECDSA P-256/SHA-256 y soak de 10 000 bloques RT), sonda VST3 real contra `AmpliTube 5.vst3` v5.10.9, paquete portable + instalador por usuario y CI GitHub Actions con SHAs fijados. Pendiente únicamente la verificación física local con Behringer UMC204HD + guitarra real + aprobación explícita para publicar la primera Release estable.
+> **Estado actual (`0.6.0` estable):** Compilación Release x64 ASIO verificada, **82/82 suites automatizadas PASS**, sonda VST3 real dual (`AmpliTube 5.vst3` v5.11.0 y `TONEX.vst3` v2.3.1, `deltaRMS = 0.00 dB`), optimizaciones de arranque/reposo e instrumentación RT lock-free, OmniTabs con banco único realista `FluidR3_GM.sf2`, importador opcional Songsterr optimizado y reproducción sincronizada en YouTube IFrame verificada en vivo. *Nota honesta:* la verificación física en directo con Behringer UMC204HD + guitarra real sigue marcada para comprobación local del usuario.
 
 ## Manual de usuario
 
@@ -40,7 +40,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\test.ps1 -Config Debug
 powershell -ExecutionPolicy Bypass -File .\scripts\package.ps1 -Config Release
 
 # Instalar por usuario en %LOCALAPPDATA%\Programs\OmniTube5 (preserva datos de usuario)
-powershell -ExecutionPolicy Bypass -File .\scripts\install.ps1 -PackageZip .\dist\development\OmniTube5-0.1.0-dev-win-x64-portable.zip
+powershell -ExecutionPolicy Bypass -File .\scripts\install.ps1 -PackageZip .\dist\stable\OmniTube5-0.6.0-win-x64-portable.zip
 ```
 
 Las compilaciones de desarrollo se guardan en `dist/development/<Config>/`. La carpeta `dist/stable/` no se sobrescribe automáticamente salvo que se promueva explícitamente tras verificación.
@@ -67,7 +67,7 @@ Las compilaciones de desarrollo se guardan en `dist/development/<Config>/`. La c
 ## Módulo integrado OmniTabs (`Ctrl+9`)
 
 OmniTube 5 integra **OmniTabs** directamente como novena pestaña del workstation:
-- **Tablaturas interactivas offline**: importa archivos Guitar Pro (`.gp`, `.gpx`, `.gp5`, `.gp4`, `.gp3`) y MusicXML (`.musicxml`, `.xml`, `.mxl`) arrastrando y soltando o desde `+ Importar Tab`, o prueba el riff original incluido con `Cargar Demo`. Los archivos originales del usuario nunca se modifican.
-- **Reproducción sincronizada (3 modos)**: sintetizador offline **alphaTab 1.9.0** (`Bravura` + `sonivox.sf2`), **Audio Local post-VST3** (toca encima a través de **AmpliTube 5 VST3** sin conflictos de audio) y **YouTube IFrame Player oficial** visible.
-- **Sync Map Editor y alineador DTW**: ancla compases manualmente (`+ Anclar compas`, `Lead-in`, `Undo`/`Redo`) o ejecuta `Alinear (DTW)` sobre audio local fuera del hilo de audio para revisión manual.
-- **Integración con el Rig**: asocia cada canción a una escena de **AmpliTube 5** y cárgala en 1 clic desde el panel derecho.
+- **Tablaturas interactivas offline**: importa archivos Guitar Pro (`.gp`, `.gpx`, `.gp5`, `.gp4`, `.gp3`) y MusicXML (`.musicxml`, `.xml`, `.mxl`) desde `+ Archivos`, `Carpeta`, `ZIP` o el buscador comunitario opcional **`+ Songsterr`** (con descarga paralela, selector de pista inicial y guardado local `.gp`). Los archivos originales del usuario nunca se modifican.
+- **Reproducción sincronizada (3 modos)**: sintetizador offline **alphaTab 1.9.0** (`Bravura` + banco realista único **`FluidR3_GM.sf2`** v3.1 MIT), **Audio Local post-VST3** (coexiste con **AmpliTube 5 / TONEX VST3**) y **YouTube IFrame Player oficial** visible con conmutación en 1 clic (`YouTube real` / `Audio: Sinte HQ`) y cursor continuo a 60 fps.
+- **Mezclador real por pista y Sync Map**: Mute/Solo/Multi-Solo y volumen `0–150%` en vivo, editor manual de `SyncMap` (`+ Anclar compas`, `Lead-in`, `Undo`/`Redo`) y alineador DTW offline para audio local.
+- **Integración con el Rig**: asocia cada canción a una escena de **AmpliTube 5** o **TONEX** y cárgala en 1 clic desde el panel derecho.

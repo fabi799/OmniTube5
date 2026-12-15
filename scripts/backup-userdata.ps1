@@ -59,9 +59,17 @@ if ($Backup) {
             }
         }
 
+        $repoRoot = Split-Path -Parent $PSScriptRoot
+        $appVersion = "0.6.0"
+        $verPath = Join-Path $repoRoot "VERSION"
+        if (Test-Path -LiteralPath $verPath) {
+            $v = (Get-Content -Raw -LiteralPath $verPath).Trim()
+            if ($v -ne "") { $appVersion = $v }
+        }
+
         $manifest = [ordered]@{
             appName            = "OmniTube 5"
-            appVersion         = "0.5.0"
+            appVersion         = $appVersion
             createdUtc         = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
             storageFormat      = "Atomic JSON + managed files (no SQLite)"
             schemaVersions     = [ordered]@{
@@ -75,7 +83,7 @@ if ($Backup) {
         }
         $manifest | ConvertTo-Json -Depth 5 | Set-Content -Encoding UTF8 -LiteralPath (Join-Path $stage "backup-manifest.json")
 
-        $zipPath = Join-Path $OutputDir "OmniTube5-v0.5.0-userdata-$stamp.zip"
+        $zipPath = Join-Path $OutputDir "OmniTube5-v$appVersion-userdata-$stamp.zip"
         if (Test-Path -LiteralPath $zipPath) { Remove-Item -LiteralPath $zipPath -Force }
         Compress-Archive -Path (Join-Path $stage "*") -DestinationPath $zipPath
         $sha = (Get-FileHash -Algorithm SHA256 -LiteralPath $zipPath).Hash.ToLowerInvariant()

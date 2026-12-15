@@ -1,37 +1,23 @@
 # HANDOFF — OmniTube 5
 
 - **Fecha de última actualización**: 2026-12-15
-- **Versión base consolidada**: **`0.5.0`** (definida en `VERSION`, `main` y `release/0.5` intactos en `e41d862`)
-- **Rama activa de desarrollo**: **`feat/v0.5-perf-opt`** (`PERF-051` + `RIG-052` + `OT-17` + `OT-18`: rendimiento puro + selector `AmpliTube 5` / `TONEX` + optimización Songsterr + banco único HQ `FluidR3_GM.sf2` y botón 1-clic `[YouTube real | Sinte HQ]` sobre `5fb7dab`, sin IA)
-- **Ramas, etiquetas y punto de recuperación**:
-  - Etiqueta Git anotada **`v0.5.0`** y rama de mantenimiento **`release/0.5`** intactas en `origin` (`https://github.com/fabi799/OmniTube5.git`, privado, `e41d862`).
-  - Rama experimental de IA archivada en **`exp/ai-v0.7-test`** (`1d5c1b8`, subida a `origin`); entorno local `E:\OmniTube5_AI` (~3 GB) eliminado del SSD a petición del usuario.
-  - Rama `pre-redesign-backup` conservada intacta en `dd434c7`.
-  - GitHub Release `v0.5.0` publicada (marcada `--prerelease` por pruebas físicas pendientes) con `OmniTube5-0.5.0-win-x64-installer.zip`, `OmniTube5-0.5.0-win-x64-portable.zip`, `SHA256SUMS.txt` y `update-manifest.json`.
-- **Estado global**:
-  - **Banco único realista HQ + YouTube 1-clic (`OT-18`) VERIFIED offline en `feat/v0.5-perf-opt`**:
-    - Sustituidos los 3 bancos antiguos (`MS_Basic.sf3`, `FluidR3Mono_GM.sf3`, `sonivox.sf2` desplegado) por un **único banco realista estéreo sin comprimir**: **`FluidR3_GM.sf2`** v3.1 (`141,52 MB`, MIT, SHA-256 `74594e8f4250680adf590507a306655a299935343583256f3b722c48a1bc1cb0`), 100 % compatible con alphaTab/TinySoundFont. Eliminados los bancos antiguos de `references/`, `build/` y `dist/development/`.
-    - Botón directo 1-clic **`YouTube real` / `Audio: YouTube`** en la barra de transporte de OmniTabs para alternar al instante entre el sinte HQ y el audio original sincronizado de YouTube (`video-points` de Songsterr), con vuelta automática a Sinte HQ al abrir una canción sin vídeo vinculado.
-  - **Optimización y mejora integral de Songsterr (`OT-17`) VERIFIED offline en `feat/v0.5-perf-opt`**:
-    - Descarga paralela acotada (`maxConcurrentDownloads=4`) de pistas + `video-points` con HTTP/2 en WinHTTP, CDN sticky fallback, sesión reutilizable, caché LRU en memoria de búsquedas (16 consultas / 5 min) y progreso en vivo.
-    - Serialización JSON sin doble escape en `buildWebConversionPayloadJson`; mejoras musicales en `assets/omnitabs/vendor/songsterr.js` (automatizaciones de instrumento en el beat exacto, grace notes, brush/arpeggio/pickStroke, tremolo picking, bends sin `points`, balance estéreo y letras).
-    - Fix real de pista inicial en `scoreLoaded` (`OmniTabsBridge.setTrack(pref)`), actualización limpia sin duplicados en `Re-descargar` preservando favoritos/escenas/notas, filas ricas con resumen de instrumentos y afinación (`Drop D`, `Eb Standard`, `7-String`, etc.), filtro `Solo con guitarra`, selector `Pista inicial` e `Importar ID` directo en `SongsterrSearchWindow`.
-  - **Selector de motor VST3 `AmpliTube 5` / `TONEX` (`RIG-052`, Opción A) VERIFIED offline/VST3 en `feat/v0.5-perf-opt`**:
-    - Descubrimiento solo lectura de `TONEX.vst3` y `TONEX.exe` en `AmpliTubeLocator`, persistencia `preferredRigEngine` en `AppSettings` (retrocompatible con schema v2).
-    - Selector `Motor VST3` en el Rig (`AmpliTube 5` / `TONEX`, 1 plugin activo a la vez), cambio en 1 clic, auto-switch automático por escena en `handleLoadSceneById` / `handleRestoreLastValidated` (nunca inyecta estado de un motor en otro), lanzamiento seguro de `TONEX Standalone` y etiquetas `[TONEX]` en Rig/Mis sonidos/Ajustes.
-  - **Optimización de rendimiento puro (`PERF-051`) VERIFIED offline/GUI en `feat/v0.5-perf-opt`** (informe completo en `docs/performance/BENCHMARK_V0.5_PERF.md`):
-    - **Arranque diferido**: `MySoundsComponent::ensureLoaded()` (evita escaneo recursivo de presets AmpliTube/OneDrive al arrancar), `OmniTabsComponent::ensureLibraryLoaded()`, y `AudioEngine::initialiseDefaultDevice()` (fast-path UMC + solo `ASIO`/`Windows Audio` sin doble escaneo).
-    - **Reposo UI 30 Hz**: caché de nombres de canales en `AudioEngine` (fuera de RT), dirty-checking de `MUTE`/controles/`compactTunerButton`/`StatusPill`, short-circuit de `OmniTune` en silencio, throttling en `Ajustes` y fast-path de silencio digital (`< -100 dBFS`) en `OmniTuneEngine`.
-    - **Instrumentación RT lock-free**: `AudioEngine::getCallbackTimingStats()` (`p50`/`p95`/`p99`/`max`/overruns) visible en `Ajustes -> General y Diagnóstico`.
-  - **Compilación Release ASIO (`feat/v0.5-perf-opt`)**: **VERDE (`0` errores, `0` warnings nuevos)**.
-  - **Pruebas automatizadas (`OmniTube5Tests` Release)**: **81/81 suites PASS (`2.80 s`, 0 fallos)** — incluye `CallbackTimingAndPerfV05Tests`, `RigEngineSelectionAndTonexTests` y `SongsterrOptimizationV05Tests`.
-  - **Regresión VST3 real dual (`OmniTube5Vst3Probe.exe`)**:
-    - `AmpliTube 5.vst3` v`5.11.0`: **PASS** (`13,752` bytes, `7` muestras latencia, `deltaRMS = 0.00 dB`).
-    - `TONEX.vst3` v`2.3.1`: **PASS** (`651` bytes, `3` muestras latencia, `deltaRMS = 0.00 dB`).
-  - **Comparativa Release x64 (`scripts/benchmark-v05.ps1`, 3 repeticiones, ANTES `5fb7dab` -> DESPUÉS `feat/v0.5-perf-opt`)**:
-    - `BootMs` mediana: `2708.6 ms -> 2456.2 ms` (**`-252.4 ms` / `-9.3 %`**, máx `-16.8 %`, mín `2109.0 ms`).
-    - `IdleCpu` mediana (10 s): `0.30 % -> 0.27 %` (**`-10.0 %`**).
-    - `WorkingSet`: `128.93 MB -> 127.31 MB` (`-1.62 MB`) | `PrivateRAM`: `155.06 MB -> 154.08 MB` (`-0.98 MB`) | `VRAM Ded`: `56.70 MB` | `MinCpu`: `0.05 %` (mín `0.02 %`).
-  - **Integración opcional Songsterr (`OT-16`, `ADR-0007`)** preservada íntegramente en la base (`5fb7dab`).
-- **Pendiente de validación física por el usuario**:
-  - Pruebas físicas con **Behringer UMC204HD** + **Squier Affinity Stratocaster HSS** + **AmpliTube 5** y evaluación auditiva humana de `MS_Basic.sf3` / `FluidR3Mono_GM.sf3` y mezclador.
+- **Versión estable publicada**: **`0.6.0`** (`VERSION = 0.6.0`, rama `main`, rama de mantenimiento `release/0.6`, etiqueta anotada `v0.6.0` y GitHub Release estable `v0.6.0` en `fabi799/OmniTube5`)
+- **Punto de recuperación anterior preservado**: **`v0.5.0`** y rama **`release/0.5`** intactos en `e41d862` (etiqueta y Release GitHub intactas).
+- **Otras ramas**:
+  - `exp/ai-v0.7-test`: experimento IA/v0.7 archivado en `1d5c1b8` (entorno local `E:\OmniTube5_AI` eliminado del SSD).
+  - `pre-redesign-backup`: conservada intacta en `dd434c7`.
+  - `feat/v0.5-perf-opt`: fusionada en `main` (`ff-only`) al consolidar `v0.6.0`.
+- **Resumen de lo consolidado en `v0.6.0` (`REL-060`)**:
+  - **Rendimiento puro e instrumentación RT (`PERF-051`)**: arranque diferido (`MySounds`/`OmniTabs`/`AudioEngine`), eliminación de repintados 30 Hz en reposo (`BootMs` `-9.3 %` mediana / `-16.8 %` máx, `IdleCpu` `-10.0 %`) e instrumentación lock-free `AudioCallbackTimingStats` en `Ajustes`.
+  - **Selector dual VST3 `AmpliTube 5` / `TONEX` (`RIG-052`)**: descubrimiento solo lectura de `TONEX.vst3` v2.3.1 y `TONEX.exe`, selector `Motor VST3` en Rig, cambio en 1 clic, auto-switch por escena y lanzamiento `TONEX Standalone`.
+  - **Songsterr optimizado (`OT-16` + `OT-17`)**: descarga paralela HTTP/2 (4 workers + sticky CDN + caché LRU), `songsterr.js` mejorado, guardado `.gp` local 100 % offline, selector de pista inicial, `Solo con guitarra`, `Importar ID`, `Re-descargar` limpio y manejo claro de límites temporales `HTTP 429`.
+  - **Banco único HQ + YouTube 1-clic fluido (`OT-18`)**: único banco realista estéreo **`FluidR3_GM.sf2` v3.1** (`141.52 MB`, MIT, SHA-256 `74594e8f4250680adf590507a306655a299935343583256f3b722c48a1bc1cb0`), botón 1-clic **`YouTube real` / `Audio: Sinte HQ`**, seguimiento continuo de cursor a 60 fps (`IExternalMediaHandler` pasivo sin bucles de buffering, **validado en vivo por el usuario**) y eliminación de botones `Demo 2P`/`Demo 4P`.
+  - **Auditoría profunda `v0.6.0` (`docs/release/AUDIT_V0.6.0.md`)**: corregido `Restaurar HQ` y guardas de fallback en `OmniTabsComponent`, lectura dinámica de `VERSION` en `backup-userdata.ps1`, licencias/README/KNOWN_ISSUES al día y 0 warnings nuevos.
+- **Verificación `v0.6.0`**:
+  - **Release x64 ASIO (`-PromoteStable`)**: **PASS** (`dist\stable\OmniTube5.exe`).
+  - **Tests automatizados (`OmniTube5Tests` Release)**: **82/82 suites PASS (`5.32 s`, 0 fallos)**.
+  - **Sondas VST3 reales duales (`OmniTube5Vst3Probe.exe`)**: `AmpliTube 5.vst3` v5.11.0 **PASS** (`deltaRMS = 0.00 dB`) y `TONEX.vst3` v2.3.1 **PASS** (`deltaRMS = 0.00 dB`).
+  - **Arranque GUI real (`dist\stable\OmniTube5.exe`)**: **PASS** (`GUI_ALIVE=True`, `RESPONDING=True`).
+  - **Empaquetado `stable` y E2E aislado (`install.ps1`)**: **PASS** (`OmniTube5-0.6.0-win-x64-portable.zip` SHA-256 `53b87d6bf2391b95160ffbcebd8d2fb88a84e5d437e8b492e2c77e34fd11b267`, `OmniTube5-0.6.0-win-x64-installer.zip` SHA-256 `ff0172ee457d6e17202a303551711b016dbfd72edeaa19f5f7c1e36799242296`, `update-manifest.json` SHA-256 `7c3d50ecd7769a588ae73b4bd535f445fca029a9b1a010526bf6a876ee363f1f`).
+- **Pendiente de validación física local por el usuario**:
+  - Pruebas físicas con **Behringer UMC204HD** (ASIO + aislamiento guitarra/micrófono) y **Squier Affinity Stratocaster HSS** sobre **AmpliTube 5 MAX v2 / TONEX 2** y tocando encima de **OmniTabs**.
