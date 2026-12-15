@@ -275,22 +275,29 @@ add_custom_command(TARGET OmniTube5 POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${OMNITUBE_ALPHATAB_DIST_DIR}/alphaTab.worklet.min.mjs" "$<TARGET_FILE_DIR:OmniTube5>/omnitabs_assets/vendor/alphaTab.worklet.min.mjs"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${OMNITUBE_ALPHATAB_DIST_DIR}/font/Bravura.woff2" "$<TARGET_FILE_DIR:OmniTube5>/omnitabs_assets/vendor/font/Bravura.woff2"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${OMNITUBE_ALPHATAB_DIST_DIR}/font/Bravura-OFL.txt" "$<TARGET_FILE_DIR:OmniTube5>/omnitabs_assets/vendor/font/Bravura-OFL.txt"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${OMNITUBE_ALPHATAB_DIST_DIR}/soundfont/sonivox.sf2" "$<TARGET_FILE_DIR:OmniTube5>/omnitabs_assets/vendor/soundfont/sonivox.sf2"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${OMNITUBE_ALPHATAB_DIST_DIR}/soundfont/LICENSE" "$<TARGET_FILE_DIR:OmniTube5>/omnitabs_assets/vendor/soundfont/LICENSE"
-    COMMENT "Staging OmniTabs assets (alphaTab 1.9.0 + Bravura + SoundFonts)"
+    COMMENT "Staging OmniTabs assets (alphaTab 1.9.0 + Bravura + single HQ SoundFont)"
 )
 
-if(OMNITUBE_SF_FLUIDR3 AND EXISTS "${OMNITUBE_SF_FLUIDR3}")
+if(OMNITUBE_SF_FLUIDR3_GM AND EXISTS "${OMNITUBE_SF_FLUIDR3_GM}")
     add_custom_command(TARGET OmniTube5 POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${OMNITUBE_SF_FLUIDR3}" "$<TARGET_FILE_DIR:OmniTube5>/omnitabs_assets/vendor/soundfont/FluidR3Mono_GM.sf3"
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${OMNITUBE_SF_FLUIDR3_LICENSE}" "$<TARGET_FILE_DIR:OmniTube5>/omnitabs_assets/vendor/soundfont/FluidR3Mono_License.md"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${OMNITUBE_SF_FLUIDR3_GM}" "$<TARGET_FILE_DIR:OmniTube5>/omnitabs_assets/vendor/soundfont/FluidR3_GM.sf2"
+        COMMAND ${CMAKE_COMMAND} -E rm -f
+            "$<TARGET_FILE_DIR:OmniTube5>/omnitabs_assets/vendor/soundfont/MS_Basic.sf3"
+            "$<TARGET_FILE_DIR:OmniTube5>/omnitabs_assets/vendor/soundfont/MS_Basic_License.md"
+            "$<TARGET_FILE_DIR:OmniTube5>/omnitabs_assets/vendor/soundfont/FluidR3Mono_GM.sf3"
+            "$<TARGET_FILE_DIR:OmniTube5>/omnitabs_assets/vendor/soundfont/FluidR3Mono_License.md"
+            "$<TARGET_FILE_DIR:OmniTube5>/omnitabs_assets/vendor/soundfont/sonivox.sf2"
+            "$<TARGET_FILE_DIR:OmniTube5>/omnitabs_assets/vendor/soundfont/LICENSE"
     )
-endif()
-
-if(OMNITUBE_SF_MSBASIC AND EXISTS "${OMNITUBE_SF_MSBASIC}")
+    if(OMNITUBE_SF_FLUIDR3_GM_LICENSE AND EXISTS "${OMNITUBE_SF_FLUIDR3_GM_LICENSE}")
+        add_custom_command(TARGET OmniTube5 POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${OMNITUBE_SF_FLUIDR3_GM_LICENSE}" "$<TARGET_FILE_DIR:OmniTube5>/omnitabs_assets/vendor/soundfont/FluidR3_GM_License.md"
+        )
+    endif()
+else()
     add_custom_command(TARGET OmniTube5 POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${OMNITUBE_SF_MSBASIC}" "$<TARGET_FILE_DIR:OmniTube5>/omnitabs_assets/vendor/soundfont/MS_Basic.sf3"
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${OMNITUBE_SF_MSBASIC_LICENSE}" "$<TARGET_FILE_DIR:OmniTube5>/omnitabs_assets/vendor/soundfont/MS_Basic_License.md"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${OMNITUBE_ALPHATAB_DIST_DIR}/soundfont/sonivox.sf2" "$<TARGET_FILE_DIR:OmniTube5>/omnitabs_assets/vendor/soundfont/sonivox.sf2"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${OMNITUBE_ALPHATAB_DIST_DIR}/soundfont/LICENSE" "$<TARGET_FILE_DIR:OmniTube5>/omnitabs_assets/vendor/soundfont/LICENSE"
     )
 endif()
 

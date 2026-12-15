@@ -2,13 +2,16 @@
 
 - **Fecha de última actualización**: 2026-12-15
 - **Versión base consolidada**: **`0.5.0`** (definida en `VERSION`, `main` y `release/0.5` intactos en `e41d862`)
-- **Rama activa de desarrollo**: **`feat/v0.5-perf-opt`** (`PERF-051` + `RIG-052` + `OT-17`: optimización de rendimiento puro + instrumentación RT + selector `AmpliTube 5` / `TONEX` + optimización integral de Songsterr sobre `5fb7dab` = `v0.5.0 + Songsterr`, sin IA)
+- **Rama activa de desarrollo**: **`feat/v0.5-perf-opt`** (`PERF-051` + `RIG-052` + `OT-17` + `OT-18`: rendimiento puro + selector `AmpliTube 5` / `TONEX` + optimización Songsterr + banco único HQ `FluidR3_GM.sf2` y botón 1-clic `[YouTube real | Sinte HQ]` sobre `5fb7dab`, sin IA)
 - **Ramas, etiquetas y punto de recuperación**:
   - Etiqueta Git anotada **`v0.5.0`** y rama de mantenimiento **`release/0.5`** intactas en `origin` (`https://github.com/fabi799/OmniTube5.git`, privado, `e41d862`).
   - Rama experimental de IA archivada en **`exp/ai-v0.7-test`** (`1d5c1b8`, subida a `origin`); entorno local `E:\OmniTube5_AI` (~3 GB) eliminado del SSD a petición del usuario.
   - Rama `pre-redesign-backup` conservada intacta en `dd434c7`.
   - GitHub Release `v0.5.0` publicada (marcada `--prerelease` por pruebas físicas pendientes) con `OmniTube5-0.5.0-win-x64-installer.zip`, `OmniTube5-0.5.0-win-x64-portable.zip`, `SHA256SUMS.txt` y `update-manifest.json`.
 - **Estado global**:
+  - **Banco único realista HQ + YouTube 1-clic (`OT-18`) VERIFIED offline en `feat/v0.5-perf-opt`**:
+    - Sustituidos los 3 bancos antiguos (`MS_Basic.sf3`, `FluidR3Mono_GM.sf3`, `sonivox.sf2` desplegado) por un **único banco realista estéreo sin comprimir**: **`FluidR3_GM.sf2`** v3.1 (`141,52 MB`, MIT, SHA-256 `74594e8f4250680adf590507a306655a299935343583256f3b722c48a1bc1cb0`), 100 % compatible con alphaTab/TinySoundFont. Eliminados los bancos antiguos de `references/`, `build/` y `dist/development/`.
+    - Botón directo 1-clic **`YouTube real` / `Audio: YouTube`** en la barra de transporte de OmniTabs para alternar al instante entre el sinte HQ y el audio original sincronizado de YouTube (`video-points` de Songsterr), con vuelta automática a Sinte HQ al abrir una canción sin vídeo vinculado.
   - **Optimización y mejora integral de Songsterr (`OT-17`) VERIFIED offline en `feat/v0.5-perf-opt`**:
     - Descarga paralela acotada (`maxConcurrentDownloads=4`) de pistas + `video-points` con HTTP/2 en WinHTTP, CDN sticky fallback, sesión reutilizable, caché LRU en memoria de búsquedas (16 consultas / 5 min) y progreso en vivo.
     - Serialización JSON sin doble escape en `buildWebConversionPayloadJson`; mejoras musicales en `assets/omnitabs/vendor/songsterr.js` (automatizaciones de instrumento en el beat exacto, grace notes, brush/arpeggio/pickStroke, tremolo picking, bends sin `points`, balance estéreo y letras).

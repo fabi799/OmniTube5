@@ -790,7 +790,7 @@ OmniTabsComponent::OmniTabsComponent(const AppPaths& paths,
     rightTabMixerBtn.onClick = [this] { setRightPanelTab(RightPanelTab::mixer); };
     addAndMakeVisible(rightTabMixerBtn);
 
-    rightTabSoundBtn.setButtonText("Sonido SF3");
+    rightTabSoundBtn.setButtonText("Sonido SF2");
     rightTabSoundBtn.onClick = [this] { setRightPanelTab(RightPanelTab::soundfont); };
     addAndMakeVisible(rightTabSoundBtn);
 
@@ -1078,6 +1078,37 @@ OmniTabsComponent::OmniTabsComponent(const AppPaths& paths,
     stopButton.setButtonText("Stop");
     stopButton.onClick = [this] { stopPlayback(); };
     addAndMakeVisible(stopButton);
+
+    quickAudioSourceButton.setButtonText("Audio: Sinte HQ");
+    quickAudioSourceButton.setEnabled(false);
+    quickAudioSourceButton.onClick = [this]
+    {
+        if (!currentSong.has_value())
+            return;
+
+        const auto mode = transport.getSnapshot().mode;
+        if (mode == omnitabs::SyncClockMode::youtubeIframe)
+        {
+            clockModeBox.setSelectedId(1, juce::dontSendNotification);
+            setClockMode(omnitabs::SyncClockMode::alphaTabSynth);
+            evalJs("window.OmniTabsBridge && window.OmniTabsBridge.clearYouTubeVideo();");
+            updateStatus(juce::String::fromUTF8("Audio cambiado a Sinte HQ (")
+                         + soundFontManager.getActiveSoundFont().displayName + ").");
+        }
+        else if (currentSong->linkedYouTubeVideoId.isNotEmpty())
+        {
+            const auto vid = currentSong->linkedYouTubeVideoId;
+            youtubeUrlBox.setText(vid, juce::dontSendNotification);
+            clockModeBox.setSelectedId(3, juce::dontSendNotification);
+            setClockMode(omnitabs::SyncClockMode::youtubeIframe);
+            evalJs("window.OmniTabsBridge && window.OmniTabsBridge.loadYouTubeVideo(" + jsQuoted(vid) + ");");
+            pushSyncMapToWeb();
+            updateStatus(juce::String::fromUTF8("Audio real de YouTube activado (")
+                         + vid + ", " + juce::String(static_cast<int>(activeSyncMap.getPoints().size())) + " pts sync).");
+        }
+        refreshQuickAudioSourceButton();
+    };
+    addAndMakeVisible(quickAudioSourceButton);
 
     speedLabel.setText("Vel:", juce::dontSendNotification);
     speedLabel.setFont(ds::monoFont(11.0f, true));
@@ -1791,7 +1822,20 @@ void OmniTabsComponent::loadSongEntry(const omnitabs::SongLibraryEntry& entry)
     refreshSceneAssociations();
 
     if (entry.linkedYouTubeVideoId.isNotEmpty())
+    {
         youtubeUrlBox.setText(entry.linkedYouTubeVideoId, juce::dontSendNotification);
+    }
+    else
+    {
+        youtubeUrlBox.setText({}, juce::dontSendNotification);
+        if (transport.getSnapshot().mode == omnitabs::SyncClockMode::youtubeIframe)
+        {
+            clockModeBox.setSelectedId(1, juce::dontSendNotification);
+            setClockMode(omnitabs::SyncClockMode::alphaTabSynth);
+            evalJs("window.OmniTabsBridge && window.OmniTabsBridge.clearYouTubeVideo();");
+        }
+    }
+    refreshQuickAudioSourceButton();
 
     {
         std::lock_guard<std::mutex> lock(activeScoreMutex);
@@ -2169,6 +2213,7 @@ void OmniTabsComponent::applyYouTubeUrlOrId()
     clockModeBox.setSelectedId(3, juce::dontSendNotification);
     setClockMode(omnitabs::SyncClockMode::youtubeIframe);
     evalJs("window.OmniTabsBridge && window.OmniTabsBridge.loadYouTubeVideo(" + jsQuoted(vid) + ");");
+    refreshQuickAudioSourceButton();
     updateStatus("YouTube IFrame oficial cargado: " + vid);
 }
 
@@ -2265,6 +2310,44 @@ void OmniTabsComponent::setClockMode(omnitabs::SyncClockMode mode)
     }
 
     evalJs("window.OmniTabsBridge && window.OmniTabsBridge.setMode(" + jsQuoted(modeStr) + ");");
+    refreshQuickAudioSourceButton();
+}
+
+void OmniTabsComponent::refreshQuickAudioSourceButton()
+{
+    const bool hasYt = currentSong.has_value() && currentSong->linkedYouTubeVideoId.isNotEmpty();
+    const auto mode = transport.getSnapshot().mode;
+    const bool inYt = (mode == omnitabs::SyncClockMode::youtubeIframe);
+
+    if (inYt)
+    {
+        quickAudioSourceButton.setButtonText("Audio: YouTube");
+        quickAudioSourceButton.setEnabled(true);
+        quickAudioSourceButton.setColour(juce::TextButton::buttonColourId, ds::color::kAccentCopper);
+        quickAudioSourceButton.setColour(juce::TextButton::textColourOffId, ds::color::kBgInset);
+        quickAudioSourceButton.setTooltip(juce::String::fromUTF8(
+            "Reproduciendo audio original de YouTube sincronizado. Clic para volver al Sinte HQ (permite mutear pistas)."));
+    }
+    else if (hasYt)
+    {
+        quickAudioSourceButton.setButtonText("YouTube real");
+        quickAudioSourceButton.setEnabled(true);
+        quickAudioSourceButton.setColour(juce::TextButton::buttonColourId, ds::color::kSelection);
+        quickAudioSourceButton.setColour(juce::TextButton::textColourOffId, ds::color::kTextPrimary);
+        quickAudioSourceButton.setTooltip(juce::String::fromUTF8(
+            "Cambiar en 1 clic al audio real de YouTube sincronizado con esta tablatura (")
+            + currentSong->linkedYouTubeVideoId + ", "
+            + juce::String(static_cast<int>(activeSyncMap.getPoints().size())) + " pts).");
+    }
+    else
+    {
+        quickAudioSourceButton.setButtonText("Audio: Sinte HQ");
+        quickAudioSourceButton.setEnabled(false);
+        quickAudioSourceButton.setColour(juce::TextButton::buttonColourId, ds::color::kBgElevated);
+        quickAudioSourceButton.setColour(juce::TextButton::textColourOffId, ds::color::kTextMuted);
+        quickAudioSourceButton.setTooltip(juce::String::fromUTF8(
+            "Esta tablatura no tiene vídeo de YouTube vinculado. Importa desde Songsterr o añade una URL en Panel -> Sync / Rig."));
+    }
 }
 
 void OmniTabsComponent::togglePlayPause()
@@ -2566,24 +2649,26 @@ void OmniTabsComponent::resized()
 
     // 5. Bottom transport strip (48 px)
     auto botBar = area.removeFromBottom(48).reduced(8, 8);
-    playPauseButton.setBounds(botBar.removeFromLeft(64));
+    playPauseButton.setBounds(botBar.removeFromLeft(58));
+    botBar.removeFromLeft(5);
+    stopButton.setBounds(botBar.removeFromLeft(50));
     botBar.removeFromLeft(6);
-    stopButton.setBounds(botBar.removeFromLeft(54));
-    botBar.removeFromLeft(10);
-    speedLabel.setBounds(botBar.removeFromLeft(30));
-    speedSlider.setBounds(botBar.removeFromLeft(134));
-    botBar.removeFromLeft(10);
-    loopToggle.setBounds(botBar.removeFromLeft(82));
-    loopALabel.setBounds(botBar.removeFromLeft(18));
-    loopAEditor.setBounds(botBar.removeFromLeft(36));
+    quickAudioSourceButton.setBounds(botBar.removeFromLeft(110));
+    botBar.removeFromLeft(8);
+    speedLabel.setBounds(botBar.removeFromLeft(28));
+    speedSlider.setBounds(botBar.removeFromLeft(114));
+    botBar.removeFromLeft(8);
+    loopToggle.setBounds(botBar.removeFromLeft(78));
+    loopALabel.setBounds(botBar.removeFromLeft(16));
+    loopAEditor.setBounds(botBar.removeFromLeft(34));
     botBar.removeFromLeft(4);
-    loopBLabel.setBounds(botBar.removeFromLeft(18));
-    loopBEditor.setBounds(botBar.removeFromLeft(36));
+    loopBLabel.setBounds(botBar.removeFromLeft(16));
+    loopBEditor.setBounds(botBar.removeFromLeft(34));
+    botBar.removeFromLeft(6);
+    speedTrainerToggle.setBounds(botBar.removeFromLeft(102));
     botBar.removeFromLeft(8);
-    speedTrainerToggle.setBounds(botBar.removeFromLeft(106));
-    botBar.removeFromLeft(10);
-    timeReadoutLabel.setBounds(botBar.removeFromLeft(136));
-    botBar.removeFromLeft(8);
+    timeReadoutLabel.setBounds(botBar.removeFromLeft(126));
+    botBar.removeFromLeft(6);
     statusLabel.setBounds(botBar);
 
     // 2. Left library sidebar (248 px)

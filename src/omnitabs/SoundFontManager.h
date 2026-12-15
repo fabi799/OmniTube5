@@ -12,9 +12,9 @@ namespace omnitube::omnitabs
 
 struct SoundFontDescriptor
 {
-    juce::String id;           // "ms_basic", "fluidr3mono", "sonivox", or "user_<sha12>"
+    juce::String id;           // "fluidr3_gm", "ms_basic", "fluidr3mono", "sonivox", or "user_<name>"
     juce::String displayName;
-    juce::String tier;         // "Calidad", "Equilibrado", "Ligero", "Usuario"
+    juce::String tier;         // "Calidad HQ", "Calidad", "Equilibrado", "Ligero", "Usuario"
     juce::String format;       // "sf2" or "sf3"
     juce::String license;
     juce::String origin;

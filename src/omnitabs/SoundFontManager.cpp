@@ -146,16 +146,20 @@ void SoundFontManager::refreshCatalog()
 
     const auto sfDir = bundledAssetsDir.getChildFile("vendor").getChildFile("soundfont");
 
-    auto addBuiltIn = [&](const juce::String& id,
-                          const juce::String& name,
-                          const juce::String& tier,
-                          const juce::String& format,
-                          const juce::String& license,
-                          const juce::String& origin,
-                          const juce::String& filename,
-                          int defaultPresets,
-                          int defaultSamples)
+    auto addBuiltInIfPresent = [&](const juce::String& id,
+                                   const juce::String& name,
+                                   const juce::String& tier,
+                                   const juce::String& format,
+                                   const juce::String& license,
+                                   const juce::String& origin,
+                                   const juce::String& filename,
+                                   int defaultPresets,
+                                   int defaultSamples)
     {
+        const auto file = sfDir.getChildFile(filename);
+        if (!file.existsAsFile())
+            return;
+
         SoundFontDescriptor d;
         d.id = id;
         d.displayName = name;
@@ -163,54 +167,62 @@ void SoundFontManager::refreshCatalog()
         d.format = format;
         d.license = license;
         d.origin = origin;
-        d.file = sfDir.getChildFile(filename);
+        d.file = file;
         d.builtIn = true;
-        d.available = d.file.existsAsFile();
+        d.available = true;
+        d.sizeBytes = file.getSize();
         d.presetCount = defaultPresets;
         d.sampleCount = defaultSamples;
-        if (d.available)
+
+        int p = 0, s = 0;
+        juce::String err;
+        if (inspectSoundFontHeader(d.file, p, s, err) && p > 0)
         {
-            d.sizeBytes = d.file.getSize();
-            int p = 0, s = 0;
-            juce::String err;
-            if (inspectSoundFontHeader(d.file, p, s, err) && p > 0)
-            {
-                d.presetCount = p;
-                d.sampleCount = s;
-            }
+            d.presetCount = p;
+            d.sampleCount = s;
         }
         catalog.push_back(std::move(d));
     };
 
-    addBuiltIn("ms_basic",
-               "MS Basic (MuseScore 4 GM)",
-               "Calidad",
-               "sf3",
-               "MIT",
-               "musescore/MuseScore (share/sound/MS Basic.sf3)",
-               "MS_Basic.sf3",
-               309,
-               2194);
+    addBuiltInIfPresent("fluidr3_gm",
+                        "FluidR3 GM Stereo HQ (Realista)",
+                        "Calidad HQ",
+                        "sf2",
+                        "MIT",
+                        "Frank Wen / pianobooster/fluid-soundfont v3.1",
+                        "FluidR3_GM.sf2",
+                        189,
+                        2360);
 
-    addBuiltIn("fluidr3mono",
-               "FluidR3Mono GM",
-               "Equilibrado",
-               "sf3",
-               "MIT",
-               "Frank Wen / Michael Cowgill / MuseScore",
-               "FluidR3Mono_GM.sf3",
-               197,
-               1186);
+    addBuiltInIfPresent("ms_basic",
+                        "MS Basic (MuseScore 4 GM)",
+                        "Calidad",
+                        "sf3",
+                        "MIT",
+                        "musescore/MuseScore (share/sound/MS Basic.sf3)",
+                        "MS_Basic.sf3",
+                        309,
+                        2194);
 
-    addBuiltIn("sonivox",
-               "Sonivox GM (Ligero Offline)",
-               "Ligero",
-               "sf2",
-               "Apache-2.0",
-               "@coderline/alphatab 1.9.0",
-               "sonivox.sf2",
-               132,
-               182);
+    addBuiltInIfPresent("fluidr3mono",
+                        "FluidR3Mono GM",
+                        "Equilibrado",
+                        "sf3",
+                        "MIT",
+                        "Frank Wen / Michael Cowgill / MuseScore",
+                        "FluidR3Mono_GM.sf3",
+                        197,
+                        1186);
+
+    addBuiltInIfPresent("sonivox",
+                        "Sonivox GM (Ligero Offline)",
+                        "Ligero",
+                        "sf2",
+                        "Apache-2.0",
+                        "@coderline/alphatab 1.9.0",
+                        "sonivox.sf2",
+                        132,
+                        182);
 
     // Scan user-imported SF2/SF3 banks
     const auto userDir = getUserSoundFontsDir();
@@ -241,7 +253,7 @@ void SoundFontManager::refreshCatalog()
         }
     }
 
-    // Ensure activeId points to an available bank (prefer ms_basic -> fluidr3mono -> sonivox)
+    // Ensure activeId points to an available bank (prefer fluidr3_gm -> ms_basic -> fluidr3mono -> sonivox)
     auto isAvail = [&](const juce::String& id)
     {
         for (const auto& d : catalog)
@@ -252,9 +264,11 @@ void SoundFontManager::refreshCatalog()
 
     if (activeId.isEmpty() || !isAvail(activeId))
     {
-        if (isAvail("ms_basic")) activeId = "ms_basic";
+        if (isAvail("fluidr3_gm")) activeId = "fluidr3_gm";
+        else if (isAvail("ms_basic")) activeId = "ms_basic";
         else if (isAvail("fluidr3mono")) activeId = "fluidr3mono";
-        else activeId = "sonivox";
+        else if (isAvail("sonivox")) activeId = "sonivox";
+        else if (!catalog.empty()) activeId = catalog.front().id;
     }
 }
 
@@ -265,7 +279,11 @@ SoundFontDescriptor SoundFontManager::getActiveSoundFont() const
             return d;
 
     for (const auto& d : catalog)
-        if (d.id == "sonivox")
+        if (d.id == "fluidr3_gm" && d.available)
+            return d;
+
+    for (const auto& d : catalog)
+        if (d.id == "sonivox" && d.available)
             return d;
 
     return catalog.empty() ? SoundFontDescriptor{} : catalog.front();
@@ -292,6 +310,10 @@ bool SoundFontManager::fallbackToSafeOfflineBank()
         if (setActiveSoundFontById(previousValidId))
             return true;
     }
+    if (setActiveSoundFontById("fluidr3_gm"))
+        return true;
+    if (setActiveSoundFontById("ms_basic"))
+        return true;
     if (setActiveSoundFontById("fluidr3mono"))
         return true;
     return setActiveSoundFontById("sonivox");

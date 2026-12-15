@@ -105,6 +105,7 @@ private:
     void importLocalSoundFontViaChooser();
 
     void setClockMode(omnitabs::SyncClockMode mode);
+    void refreshQuickAudioSourceButton();
     void togglePlayPause();
     void stopPlayback();
     void applyLoopToEngine();
@@ -268,6 +269,7 @@ private:
     // Bottom OmniTabs transport bar
     juce::TextButton playPauseButton;
     juce::TextButton stopButton;
+    juce::TextButton quickAudioSourceButton;
     juce::Label speedLabel;
     juce::Slider speedSlider;
     juce::ToggleButton loopToggle;

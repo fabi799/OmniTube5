@@ -2710,6 +2710,27 @@ public:
         expect(mgr2.fallbackToSafeOfflineBank());
         expect(mgr2.getActiveSoundFontId() == "fluidr3mono" || mgr2.getActiveSoundFontId() == "sonivox");
 
+        // Single HQ SoundFont mode: when only FluidR3_GM.sf2 is present, catalog exposes ONLY it and promotes stale activeId
+        const auto hqRoot = juce::File::getSpecialLocation(juce::File::tempDirectory)
+                                .getChildFile("omnitube_sf_hq_test_" + juce::String::toHexString(juce::Random::getSystemRandom().nextInt64()));
+        AppPaths hqPaths(hqRoot);
+        (void) hqPaths.ensureUserDirectoriesExist();
+        const auto hqAssets = hqRoot.getChildFile("omnitabs_assets");
+        const auto hqSfDir = hqAssets.getChildFile("vendor").getChildFile("soundfont");
+        expect(hqSfDir.createDirectory());
+        expect(makeMinimalSf(hqSfDir.getChildFile("FluidR3_GM.sf2")));
+
+        // Seed stale config pointing to removed ms_basic bank
+        const auto staleCfg = hqPaths.getOmniTabsDir().getChildFile("soundfonts.json");
+        (void) staleCfg.getParentDirectory().createDirectory();
+        (void) staleCfg.replaceWithText("{\"schemaVersion\":1,\"activeSoundFontId\":\"ms_basic\"}");
+
+        omnitabs::SoundFontManager hqMgr(hqPaths, hqAssets);
+        expectEquals(static_cast<int>(hqMgr.getCatalog().size()), 1);
+        expectEquals(hqMgr.getActiveSoundFontId(), juce::String("fluidr3_gm"));
+        expect(hqMgr.getActiveSoundFont().file.getFileName() == "FluidR3_GM.sf2");
+
+        (void) hqRoot.deleteRecursively();
         (void) root.deleteRecursively();
     }
 };
