@@ -24,7 +24,7 @@ ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 OutputDir={#OutputDir}
 OutputBaseFilename=OmniTube5-{#AppVersion}-win-x64-setup
-Compression=lzma2/ultra64
+Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
 DisableProgramGroupPage=yes
@@ -36,6 +36,14 @@ Name: "spanish"; MessagesFile: "compiler:Languages\Spanish.isl"
 
 [Tasks]
 Name: "desktopicon"; Description: "Crear acceso directo en el Escritorio"; GroupDescription: "Accesos directos:"; Flags: unchecked
+
+[InstallDelete]
+Type: files; Name: "{app}\omnitabs_assets\vendor\soundfont\MS_Basic.sf3"
+Type: files; Name: "{app}\omnitabs_assets\vendor\soundfont\MS_Basic_License.md"
+Type: files; Name: "{app}\omnitabs_assets\vendor\soundfont\FluidR3Mono_GM.sf3"
+Type: files; Name: "{app}\omnitabs_assets\vendor\soundfont\FluidR3Mono_License.md"
+Type: files; Name: "{app}\omnitabs_assets\vendor\soundfont\sonivox.sf2"
+Type: files; Name: "{app}\omnitabs_assets\vendor\soundfont\LICENSE"
 
 [Files]
 Source: "{#StageDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs

@@ -97,17 +97,32 @@ $isccCandidates = @(
     "C:\Program Files\Inno Setup 6\ISCC.exe",
     (Join-Path $env:LOCALAPPDATA "Programs\Inno Setup 6\ISCC.exe")
 )
+$isccCmd = Get-Command ISCC.exe -ErrorAction SilentlyContinue
+if ($isccCmd) { $isccCandidates = @($isccCmd.Source) + $isccCandidates }
+foreach ($regRoot in @(
+    "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*",
+    "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*",
+    "HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*"
+)) {
+    $entries = Get-ItemProperty $regRoot -ErrorAction SilentlyContinue | Where-Object { $_.PSObject.Properties['DisplayName'] -and $_.DisplayName -like "*Inno Setup*" }
+    foreach ($e in $entries) {
+        if ($e.PSObject.Properties['InstallLocation'] -and $e.InstallLocation) {
+            $isccCandidates += (Join-Path $e.InstallLocation "ISCC.exe")
+        }
+    }
+}
 $isccExe = $null
 foreach ($c in $isccCandidates) {
-    if ($c -and (Test-Path $c)) { $isccExe = $c; break }
+    if ($c -and (Test-Path -LiteralPath $c)) { $isccExe = $c; break }
 }
 if ($isccExe) {
     $issFile = Join-Path $repoRoot "scripts\OmniTube5.iss"
-    & $isccExe "/DAppVersion=$version" "/DStageDir=$installerStage" "/DOutputDir=$outDir" $issFile
-    if ($LASTEXITCODE -eq 0) {
-        $candidateExe = Join-Path $outDir "OmniTube5-$version-win-x64-setup.exe"
-        if (Test-Path $candidateExe) { $setupExe = $candidateExe }
+    & $isccExe "/DAppVersion=$version" "/DStageDir=$portableStage" "/DOutputDir=$outDir" $issFile
+    if ($LASTEXITCODE -ne 0) {
+        throw "ISCC.exe fallo con codigo $LASTEXITCODE al generar el instalador Inno Setup."
     }
+    $candidateExe = Join-Path $outDir "OmniTube5-$version-win-x64-setup.exe"
+    if (Test-Path $candidateExe) { $setupExe = $candidateExe }
 }
 
 # 4. Generate RELEASE_NOTES.md
@@ -158,6 +173,9 @@ Remove-Item -Recurse -Force $installerStage
 
 Write-Host "[OK] Paquete portable:   $portableZip" -ForegroundColor Green
 Write-Host "[OK] Paquete instalador: $installerZip" -ForegroundColor Green
+if ($setupExe) {
+    Write-Host "[OK] Instalador EXE:     $setupExe" -ForegroundColor Green
+}
 Write-Host "[OK] Manifiesto update:  $manifestPath" -ForegroundColor Green
 Write-Host "[OK] SHA-256 (portable): $portableHash" -ForegroundColor Cyan
 exit 0
